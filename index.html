@@ -2732,8 +2732,17 @@ function comisionCalc(c, mes) {
   if(mes === hm) return hoy.getDate() < (c.dia || 20) ? c.monto : 0;
   return 0;
 }
+function editComision(card) {
+  const c = comisiones[card] || {};
+  const v = prompt('Monto de la comisión mensual de administración (CLP):', c.monto || '');
+  if(v === null) return;
+  const n = parseInt(String(v).replace(/\D/g, ''), 10);
+  if(!(n > 0)) { delete comisiones[card]; }
+  else comisiones[card] = { monto: n, dia: c.dia || 20, on: true };
+  renderAllInst(); totals(); updateCardSummary(); save();
+}
 function toggleComision(card) {
-  const c = comisiones[card]; if(!c) return;
+  const c = comisiones[card]; if(!c || !(c.monto > 0)) { editComision(card); return; }
   c.on = (c.on === false);
   renderAllInst(); totals(); updateCardSummary(); save();
 }
@@ -2892,7 +2901,7 @@ function updateFacturacion(card) {
     const sb = $('inst-sub-' + card);
     if(sb) { const dd = factDetalle(card); const cm = comisiones[card];
       sb.innerHTML = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : '') +
-        (cm && cm.monto > 0 && card !== 'intl' ? '<br><button type="button" onclick="toggleComision(\'' + card + '\')" style="margin-top:5px;padding:3px 10px;border-radius:12px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid ' + (cm.on === false ? 'var(--border,#334155)' : '#00c8b4') + ';background:' + (cm.on === false ? 'transparent' : 'rgba(0,200,180,.15)') + ';color:' + (cm.on === false ? 'var(--muted,#94a3b8)' : '#00c8b4') + '">' + (cm.on === false ? '○' : '●') + ' Comisión mensual ' + clp(cm.monto) + '</button>' : ''); } }
+        (card !== 'intl' ? '<br><button type="button" onclick="toggleComision(\'' + card + '\')" style="margin-top:5px;padding:3px 10px;border-radius:12px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid ' + (!cm || cm.on === false ? 'var(--border,#334155)' : '#00c8b4') + ';background:' + (!cm || cm.on === false ? 'transparent' : 'rgba(0,200,180,.15)') + ';color:' + (!cm || cm.on === false ? 'var(--muted,#94a3b8)' : '#00c8b4') + '">' + (!cm || cm.on === false ? '○' : '●') + ' Comisión mensual ' + (cm && cm.monto > 0 ? clp(cm.monto) : '(agregar)') + '</button>' + (cm && cm.monto > 0 ? ' <button type="button" onclick="editComision(\'' + card + '\')" style="margin-top:5px;padding:3px 8px;border-radius:12px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid var(--border,#334155);background:transparent;color:var(--muted,#94a3b8)">✎</button>' : '') : ''); } }
   $('inst-month-' + card).style.color = '#00c8b4';
   $('inst-debt-'  + card).textContent = fmt(deudaTotal);
   billing.style.display = 'flex';
