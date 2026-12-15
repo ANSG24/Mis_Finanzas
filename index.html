@@ -1313,6 +1313,14 @@
   .cart-diff b { color: var(--text); }
   .cart-quitar { display: flex; gap: 10px; align-items: flex-start; font-size: 12px; color: var(--muted2); line-height: 1.5; }
   .cart-quitar input { margin-top: 3px; }
+  .com-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; margin-top:8px; border-radius:12px; background:rgba(255,255,255,.03); border:1px solid var(--border,#334155); }
+  .com-row .com-t { font-size:12px; color:var(--muted2); line-height:1.4; }
+  .com-row .com-t b { color:var(--text); font-family:var(--mono); }
+  .com-row .com-t a { color:var(--muted); text-decoration:underline dotted; cursor:pointer; margin-left:4px; }
+  .com-sw { position:relative; width:42px; height:24px; flex:none; border:0; border-radius:12px; background:#334155; cursor:pointer; transition:background .2s; padding:0; }
+  .com-sw::after { content:''; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff; transition:transform .2s; }
+  .com-sw.on { background:#00c8b4; }
+  .com-sw.on::after { transform:translateX(18px); }
   .cart-info { font-family: var(--mono); font-size: 10px; color: var(--muted); line-height: 1.6; padding: 2px 4px; letter-spacing: .02em; }
   .cart-info button { background: none; border: none; color: var(--cyan); font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
   .inst-bank-box { border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px; }
@@ -1615,6 +1623,7 @@
                 <button class="inst-add-btn" onclick="openAddInst('black')">+ Agregar cuota</button>
                 <button class="inst-add-btn" onclick="cartPick('black')">📄 Subir cartola del banco (PDF)</button>
                 <div class="cart-info" id="cart-info-black"></div>
+                <div class="com-row" id="com-row-black"></div>
               </div>
             </div>
           </div>
@@ -1699,6 +1708,7 @@
                 <button class="inst-add-btn" onclick="openAddInst('tenpo')">+ Agregar cuota</button>
                 <button class="inst-add-btn" onclick="cartPick('tenpo')">📄 Subir cartola del banco (PDF)</button>
                 <div class="cart-info" id="cart-info-tenpo"></div>
+                <div class="com-row" id="com-row-tenpo"></div>
               </div>
             </div>
           </div>
@@ -2732,6 +2742,14 @@ function comisionCalc(c, mes) {
   if(mes === hm) return hoy.getDate() < (c.dia || 20) ? c.monto : 0;
   return 0;
 }
+function renderComRow(card) {
+  const el = $('com-row-' + card); if(!el) return;
+  const c = comisiones[card], has = c && c.monto > 0, on = has && c.on !== false;
+  el.innerHTML = '<div class="com-t">Comisión de administración<br>' +
+    (has ? '<b>' + clp(c.monto) + '</b> / mes <a onclick="editComision(\'' + card + '\')">editar</a>'
+         : '<a style="margin:0" onclick="editComision(\'' + card + '\')">agregar monto</a>') + '</div>' +
+    '<button type="button" class="com-sw' + (on ? ' on' : '') + '" aria-label="Considerar comisión mensual" onclick="toggleComision(\'' + card + '\')"></button>';
+}
 function editComision(card) {
   const c = comisiones[card] || {};
   const v = prompt('Monto de la comisión mensual de administración (CLP):', c.monto || '');
@@ -2823,6 +2841,7 @@ function renderInst(card) {
 }
 
 function renderAllInst() {
+  ['black','tenpo'].forEach(renderComRow);
   ['black','tenpo','intl'].forEach(c => renderInst(c));
 }
 
@@ -2900,8 +2919,7 @@ function updateFacturacion(card) {
   { const lb = $('inst-month-lbl-' + card); if(lb) lb.textContent = 'Facturación de ' + mesNombre(getMes(card));
     const sb = $('inst-sub-' + card);
     if(sb) { const dd = factDetalle(card); const cm = comisiones[card];
-      sb.innerHTML = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : '') +
-        (card !== 'intl' ? '<br><button type="button" onclick="toggleComision(\'' + card + '\')" style="margin-top:5px;padding:3px 10px;border-radius:12px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid ' + (!cm || cm.on === false ? 'var(--border,#334155)' : '#00c8b4') + ';background:' + (!cm || cm.on === false ? 'transparent' : 'rgba(0,200,180,.15)') + ';color:' + (!cm || cm.on === false ? 'var(--muted,#94a3b8)' : '#00c8b4') + '">' + (!cm || cm.on === false ? '○' : '●') + ' Comisión mensual ' + (cm && cm.monto > 0 ? clp(cm.monto) : '(agregar)') + '</button>' + (cm && cm.monto > 0 ? ' <button type="button" onclick="editComision(\'' + card + '\')" style="margin-top:5px;padding:3px 8px;border-radius:12px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid var(--border,#334155);background:transparent;color:var(--muted,#94a3b8)">✎</button>' : '') : ''); } }
+      sb.innerHTML = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : ''); } }
   $('inst-month-' + card).style.color = '#00c8b4';
   $('inst-debt-'  + card).textContent = fmt(deudaTotal);
   billing.style.display = 'flex';
