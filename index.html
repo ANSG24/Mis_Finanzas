@@ -2726,11 +2726,16 @@ function deleteInst(card, id) {
 // Comisión mensual del banco: se suma a los meses que vienen y, en el mes de hoy, solo si aún no se carga
 // (después del día del cargo ya viene incluida en "Gastado")
 function comisionCalc(c, mes) {
-  if(!c || !(c.monto > 0)) return 0;
+  if(!c || !(c.monto > 0) || c.on === false) return 0;
   const hoy = new Date(), hm = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0');
   if(mes > hm) return c.monto;
   if(mes === hm) return hoy.getDate() < (c.dia || 20) ? c.monto : 0;
   return 0;
+}
+function toggleComision(card) {
+  const c = comisiones[card]; if(!c) return;
+  c.on = (c.on === false);
+  renderAllInst(); totals(); updateCardSummary(); save();
 }
 function comisionMes(card, mes) { return card === 'intl' ? 0 : comisionCalc(comisiones[card], mes); }
 function instMonthly(inst) {
@@ -2885,7 +2890,9 @@ function updateFacturacion(card) {
   $('inst-month-' + card).textContent = fmt(facturacion);
   { const lb = $('inst-month-lbl-' + card); if(lb) lb.textContent = 'Facturación de ' + mesNombre(getMes(card));
     const sb = $('inst-sub-' + card);
-    if(sb) { const dd = factDetalle(card); sb.textContent = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : ''); } }
+    if(sb) { const dd = factDetalle(card); const cm = comisiones[card];
+      sb.innerHTML = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : '') +
+        (cm && cm.monto > 0 && card !== 'intl' ? '<br><button type="button" onclick="toggleComision(\'' + card + '\')" style="margin-top:5px;padding:3px 10px;border-radius:12px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid ' + (cm.on === false ? 'var(--border,#334155)' : '#00c8b4') + ';background:' + (cm.on === false ? 'transparent' : 'rgba(0,200,180,.15)') + ';color:' + (cm.on === false ? 'var(--muted,#94a3b8)' : '#00c8b4') + '">' + (cm.on === false ? '○' : '●') + ' Comisión mensual ' + clp(cm.monto) + '</button>' : ''); } }
   $('inst-month-' + card).style.color = '#00c8b4';
   $('inst-debt-'  + card).textContent = fmt(deudaTotal);
   billing.style.display = 'flex';
@@ -3855,7 +3862,7 @@ function cartCalib(st) {
 }
 function cartComision(st) {
   const d = st.data;
-  if(d.comision) return st.comOn ? { monto: d.comision.monto, dia: d.comision.dia } : null;
+  if(d.comision) return st.comOn ? { monto: d.comision.monto, dia: d.comision.dia, on: !(comisiones[st.card] && comisiones[st.card].on === false) } : null;
   return comisiones[st.card] || null;
 }
 // Mes que usará la app: si marcas la cartola como pagada y la app aún estaba en ese mes, pasa al siguiente
