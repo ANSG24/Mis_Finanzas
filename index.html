@@ -942,6 +942,7 @@
     padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
     display: flex; flex-direction: column; gap: 8px;
     transform: translateY(100%); transition: transform .28s cubic-bezier(.32,1,.6,1);
+    max-height: 92vh; max-height: 92dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   }
   #debt-sheet-overlay.visible #debt-sheet { transform: translateY(0); }
   .dsh-name {
@@ -1346,6 +1347,7 @@
     padding: 20px 20px calc(24px + env(safe-area-inset-bottom));
     transform: translateY(100%); transition: transform .3s cubic-bezier(.32,1,.6,1);
     display: flex; flex-direction: column; gap: 12px;
+    max-height: 92vh; max-height: 92dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   }
   #inst-modal-overlay.visible #inst-modal { transform: translateY(0); }
   #pay-overlay {
@@ -1364,6 +1366,7 @@
     padding: 20px 20px calc(24px + env(safe-area-inset-bottom));
     transform: translateY(100%); transition: transform .3s cubic-bezier(.32,1,.6,1);
     display: flex; flex-direction: column; gap: 12px;
+    max-height: 92vh; max-height: 92dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   }
   #pay-overlay.visible #pay-modal { transform: translateY(0); }
   .pay-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px; }
