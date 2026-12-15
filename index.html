@@ -1582,6 +1582,7 @@
               <div class="inst-bill-row">
                 <span id="inst-month-lbl-black">Facturación este mes</span><b id="inst-month-black" class="inst-bill-amount">$0</b>
               </div>
+              <div class="cart-info" id="inst-sub-black" style="padding:0 0 2px"></div>
               <div class="inst-bill-row">
                 <span>Deuda total cuotas</span><b id="inst-debt-black" class="inst-bill-debt">$0</b>
               </div>
@@ -1665,6 +1666,7 @@
               <div class="inst-bill-row">
                 <span id="inst-month-lbl-tenpo">Facturación este mes</span><b id="inst-month-tenpo" class="inst-bill-amount">$0</b>
               </div>
+              <div class="cart-info" id="inst-sub-tenpo" style="padding:0 0 2px"></div>
               <div class="inst-bill-row">
                 <span>Deuda total cuotas</span><b id="inst-debt-tenpo" class="inst-bill-debt">$0</b>
               </div>
@@ -1756,6 +1758,7 @@
               <div class="inst-bill-row">
                 <span id="inst-month-lbl-intl">Facturación este mes</span><b id="inst-month-intl" class="inst-bill-amount" style="color:#00c8b4">USD 0</b>
               </div>
+              <div class="cart-info" id="inst-sub-intl" style="padding:0 0 2px"></div>
               <div class="inst-bill-row">
                 <span>Deuda total cuotas</span><b id="inst-debt-intl" class="inst-bill-debt">USD 0</b>
               </div>
@@ -2684,6 +2687,7 @@ function saveInst() {
     if(orig > 0) record.montoOrig = orig;
     if(!isNaN(tasa) && tasa >= 0) record.tasa = tasa;
     if(prev && prev.ref) record.ref = prev.ref;
+    if(prev && prev.cupoBase) { record.cupoBase = prev.cupoBase; record.cupoPaid = prev.cupoPaid; }
     // si no cambiaste la cuota, el mes de la primera cuota se conserva
     if(!record.primerMes && prev && prev.primerMes && paid === (prev.paid || 0)) record.primerMes = prev.primerMes;
   }
@@ -2719,6 +2723,16 @@ function deleteInst(card, id) {
   renderInst(card); totals(); updateCardSummary(); save();
 }
 
+// Comisión mensual del banco: se suma a los meses que vienen y, en el mes de hoy, solo si aún no se carga
+// (después del día del cargo ya viene incluida en "Gastado")
+function comisionCalc(c, mes) {
+  if(!c || !(c.monto > 0)) return 0;
+  const hoy = new Date(), hm = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0');
+  if(mes > hm) return c.monto;
+  if(mes === hm) return hoy.getDate() < (c.dia || 20) ? c.monto : 0;
+  return 0;
+}
+function comisionMes(card, mes) { return card === 'intl' ? 0 : comisionCalc(comisiones[card], mes); }
 function instMonthly(inst) {
   if(inst.cuotaValor > 0) return inst.cuotaValor;   // valor exacto que cobra el banco (con interés)
   if(!inst.total || !inst.cuotas || inst.cuotas <= 0) return 0;
@@ -2728,7 +2742,13 @@ function instMonthly(inst) {
 function instCupoRemaining(inst) {
   const n = Math.max(0, (inst.cuotas || 0) - instPaid(inst));
   const pmt = instMonthly(inst), r = (inst.tasa || 0) / 100;
-  if(r > 0 && pmt > 0 && n > 0) return Math.round(pmt * (1 - Math.pow(1 + r, -n)) / r);
+  if(r > 0 && pmt > 0 && n > 0) {
+    if(inst.cupoBase > 0 && inst.cupoPaid != null) {   // saldo que informó el banco, avanzado mes a mes
+      const g = Math.pow(1 + r, instPaid(inst) - inst.cupoPaid);
+      return Math.max(0, Math.round(inst.cupoBase * g - pmt * (g - 1) / r));
+    }
+    return Math.round(pmt * (1 - Math.pow(1 + r, -n)) / r);
+  }
   return instDebtRemaining(inst);
 }
 
@@ -2820,11 +2840,11 @@ function factDetalle(card) {
   const k = isUSD ? 1/tc : 1;
   const deuda = installments[card].reduce((x,i) => x + instCupoRemaining(i), 0) * k;
   const cuotaMes = installments[card].filter(i => instActiva(i, card)).reduce((x,i) => x + instMonthly(i), 0) * k;
-  return { isUSD, tc, gastado, sinCuotas: Math.max(0, gastado - deuda), cuotaMes };
+  return { isUSD, tc, gastado, sinCuotas: Math.max(0, gastado - deuda), cuotaMes, comision: comisionMes(card, getMes(card)) };
 }
 function calcFacturacion(card) {
   const d = factDetalle(card);
-  return { facturacion: d.sinCuotas + d.cuotaMes, isUSD: d.isUSD, tc: d.tc };
+  return { facturacion: d.sinCuotas + d.cuotaMes + d.comision, isUSD: d.isUSD, tc: d.tc };
 }
 
 function updatePayRow(card) {
@@ -2863,7 +2883,9 @@ function updateFacturacion(card) {
 
   // Actualizar billing panel
   $('inst-month-' + card).textContent = fmt(facturacion);
-  { const lb = $('inst-month-lbl-' + card); if(lb) lb.textContent = 'Facturación de ' + mesNombre(getMes(card)); }
+  { const lb = $('inst-month-lbl-' + card); if(lb) lb.textContent = 'Facturación de ' + mesNombre(getMes(card));
+    const sb = $('inst-sub-' + card);
+    if(sb) { const dd = factDetalle(card); sb.textContent = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : ''); } }
   $('inst-month-' + card).style.color = '#00c8b4';
   $('inst-debt-'  + card).textContent = fmt(deudaTotal);
   billing.style.display = 'flex';
@@ -2896,7 +2918,7 @@ function openPagar(card) {
   payCard = card;
   const isUSD = card === 'intl';
   const d = factDetalle(card);
-  const f = d.sinCuotas + d.cuotaMes;
+  const f = d.sinCuotas + d.cuotaMes + d.comision;
   const fmt = v => isUSD ? 'USD ' + v.toFixed(2) : clp(Math.round(v));
   const nom = { black:'Black CLP', tenpo:'Tenpo', intl:'Black INTL' }[card];
   $('pay-title').textContent = '// Pagar facturación · ' + nom;
@@ -2904,6 +2926,7 @@ function openPagar(card) {
     `Facturación de <b style="color:var(--text)">${mesNombre(getMes(card))}</b><br>` +
     `Compras sin cuotas: <b>${fmt(d.sinCuotas)}</b><br>` +
     `Cuotas de este mes (${installments[card].filter(i => instActiva(i, card)).length}): <b>${fmt(d.cuotaMes)}</b><br>` +
+    (d.comision ? `Comisión mensual: <b>${fmt(d.comision)}</b><br>` : '') +
     `Total a pagar: <b style="color:#00c8b4">${fmt(f)}</b>`;
   $('pay-full-btn').textContent = '✓ Pagar completo · ' + fmt(f);
   $('pay-monto').value = '';
@@ -2924,7 +2947,7 @@ function pagarFact(monto) {
   const card = payCard; if(!card) return;
   const isUSD = card === 'intl';
   const d = factDetalle(card);
-  let pago = d.sinCuotas + d.cuotaMes;
+  let pago = d.sinCuotas + d.cuotaMes + d.comision;
   if(monto !== null && monto !== undefined) {
     const v = isUSD ? (parseFloat(String(monto).replace(',','.')) || 0) : parse(String(monto));
     if(!(v > 0)) { $('pay-monto').style.borderColor = 'var(--red)'; setTimeout(()=>$('pay-monto').style.borderColor='',1200); return; }
@@ -2993,16 +3016,21 @@ function renderCalendario() {
     if(!keys.length) { sec.style.display = 'none'; return; }
     sec.style.display = '';
     const fmt = v => v > 0 ? (isUSD ? v.toFixed(2) : clp(Math.round(v))) : '–';
-    let h = '<span class="cal-h">Mes</span><span class="cal-h" style="text-align:right">Cuotas</span><span class="cal-h" style="text-align:right">Compras</span><span class="cal-h" style="text-align:right">Total' + (isUSD ? ' USD' : '') + '</span>';
+    const coms = {}; keys.forEach(k => { coms[k] = comisionMes(c, k); });
+    const hayCom = keys.some(k => coms[k] > 0);
+    let h = '<span class="cal-h">Mes</span><span class="cal-h" style="text-align:right">Cuotas</span><span class="cal-h" style="text-align:right">Compras</span>' +
+            (hayCom ? '<span class="cal-h" style="text-align:right">Comisión</span>' : '') +
+            '<span class="cal-h" style="text-align:right">Total' + (isUSD ? ' USD' : '') + '</span>';
     keys.forEach(k => {
       const x = meses[k];
       h += '<span class="cal-m' + (k === base ? ' cal-now' : '') + '">' + mesNombre(k, true) + '</span>' +
            '<span class="cal-c">' + fmt(x.cuotas) + '</span>' +
            '<span class="cal-c">' + fmt(x.sin) + '</span>' +
-           '<span class="cal-t">' + fmt(x.cuotas + x.sin) + '</span>';
+           (hayCom ? '<span class="cal-c">' + fmt(coms[k]) + '</span>' : '') +
+           '<span class="cal-t">' + fmt(x.cuotas + x.sin + coms[k]) + '</span>';
     });
     const g = $('cal-grid-' + c);
-    g.style.gridTemplateColumns = '1fr 1fr 1fr 1.1fr';
+    g.style.gridTemplateColumns = hayCom ? '1fr 1fr 1fr 1fr 1.1fr' : '1fr 1fr 1fr 1.1fr';
     g.innerHTML = h;
     $('cal-sum-' + c).textContent = '· ' + keys.length + (keys.length === 1 ? ' mes' : ' meses');
   });
@@ -3300,6 +3328,7 @@ function getFullState() {
     mesFact: mesFact,
     cartolas: cartolas,
     cartolaMap: cartolaMap,
+    comisiones: comisiones,
     ultimoPago: ultimoPago,
     procesadas: procesadas.slice(-300), // compras del Atajo ya aprobadas/descartadas
     ts: Date.now() // para saber qué copia es más nueva (teléfono vs Drive)
@@ -3645,6 +3674,7 @@ function pendInit() {
 // y actualiza las compras en cuotas: cuota actual, valor exacto de la cuota, interés y tasa.
 let cartolas = {};      // última cartola leída por tarjeta (fechas, tasa, copia para deshacer)
 let cartolaMap = {};    // últimos 4 dígitos de la tarjeta → 'black' | 'tenpo'
+let comisiones = {};    // comisión mensual que cobra el banco por tarjeta: { monto, dia }
 let cart = null;        // cartola abierta en la pantalla de revisión
 let cartTargetCard = 'black';
 
@@ -3735,6 +3765,7 @@ function parseCartolaBCh(lines) {
   if(m = f(/TOTAL CARGOS, COMISIONES, IMPUESTOS Y ABONOS[^\d$\n]*\$\s*(-?[\d.]+)/)) d.cargos = cNum(m[1]);
   if(m = f(/TOTAL PAGOS A LA CUENTA[^\d$\n]*\$\s*(-?[\d.]+)/)) d.pagos = cNum(m[1]);
   if(m = f(/SALDO ADEUDADO FINAL PER[ÍI]ODO ANTERIOR\s+\$?\s*(-?[\d.]+)/)) d.saldoAnterior = cNum(m[1]);
+  if(m = f(/(\d{2})\/\d{2}\/\d{2}\s+\d{9,14}\s+COMISI[ÓO]N\s+(?:DE\s+)?ADMINISTRACI[ÓO]N\s+MENSUAL\s+\$\s*([\d.]+)/)) d.comision = { monto: cNum(m[2]), dia: +m[1] };
 
   const re = /(\d{2}\/\d{2}\/\d{2})\s+(\d{9,14})\s+(.+?)\s+TASA INT\.?\s*([\d.,]+)\s*%\s+\$\s*([\d.]+)\s+\$\s*([\d.]+)\s+(\d{1,2})\/(\d{1,2})\s+\$\s*([\d.]+)/;
   lines.forEach(l => {
@@ -3785,7 +3816,11 @@ function cartBuild() {
     const prev = cartolas[st.card];
     const ya  = !!(prev && prev.mes === st.data.mes && prev.pagada);
     const reg = !!(ultimoPago[st.card] && ultimoPago[st.card].mes === st.data.mes);
-    st.pago = { on: !(ya || reg), monto: st.data.aPagar || 0, motivo: ya ? 'ya' : (reg ? 'reg' : '') };
+    const d = st.data, piso = (d.cupoUsado != null && d.aPagar != null) ? d.cupoUsado - d.aPagar : 0;
+    const u = parse($('u-' + st.card).value);
+    const yaG = piso > 0 && (u - (d.aPagar || 0)) < piso - 2000;   // restar el pago dejaría "Gastado" bajo lo que ocupan las cuotas
+    st.pago = { on: !(ya || reg || yaG), monto: d.aPagar || 0, motivo: ya ? 'ya' : (reg ? 'reg' : (yaG ? 'gastado' : '')), piso };
+    st.comOn = !!d.comision;
   }
   st.rows = cartMatch(st.card, st.data.cuotas).map(r => ({
     l: r.l,
@@ -3793,6 +3828,35 @@ function cartBuild() {
     how: r.it ? r.how : (r.sug ? 'sug' : ''),
     alias: cAlias(r.l.desc)
   }));
+}
+// El banco informa el cupo usado y lo que había que pagar: la diferencia es lo que ocupan las cuotas que faltan por facturar.
+// Con eso se ajusta el saldo de las compras con interés para que la app cuadre al peso con el banco.
+function cartCalib(st) {
+  const d = st.data, out = {};
+  if(d.cupoUsado == null || d.aPagar == null) return out;
+  const T = d.cupoUsado - d.aPagar;
+  if(T <= 0) return out;
+  let suma = 0;
+  const conInt = [];
+  st.rows.forEach((r, i) => {
+    if(r.sel === 'skip') return;
+    const l = r.l, rem = l.N - l.n;
+    if(rem <= 0) return;
+    let v;
+    if(l.tasa > 0) { const q = l.tasa / 100; v = Math.round(l.cuotaValor * (1 - Math.pow(1 + q, -rem)) / q); conInt.push({ i, v }); }
+    else v = l.cuotaValor * rem;
+    suma += v;
+  });
+  const resid = T - suma;
+  if(!conInt.length || Math.abs(resid) > Math.max(2000, T * 0.02)) return out;
+  const tot = conInt.reduce((t, x) => t + x.v, 0);
+  conInt.forEach(x => { out[x.i] = { base: Math.round(x.v + resid * x.v / tot), paid: st.rows[x.i].l.n }; });
+  return out;
+}
+function cartComision(st) {
+  const d = st.data;
+  if(d.comision) return st.comOn ? { monto: d.comision.monto, dia: d.comision.dia } : null;
+  return comisiones[st.card] || null;
 }
 // Mes que usará la app: si marcas la cartola como pagada y la app aún estaba en ese mes, pasa al siguiente
 function cartAppMes(st) {
@@ -3856,12 +3920,15 @@ function cartQuitar(id, on) { cart.quitar[id] = !!on; }
 function cartSim(st) {
   const card = st.card, appMes = cartAppMes(st);
   const tocadas = new Set(), sim = [];
-  st.rows.forEach(r => {
+  const calib = cartCalib(st);
+  st.rows.forEach((r, idx) => {
     if(r.sel === 'skip') return;
     const plan = cartPlan(r, st), l = r.l;
     if(r.sel !== 'new') tocadas.add(r.sel);
     if(plan.done) return;
+    const cal = calib[idx];
     sim.push({ cuotas: l.N, paid: plan.paid, cuotaValor: l.cuotaValor, total: l.totalPagar, montoOrig: l.montoOp, tasa: l.tasa,
+               cupoBase: cal ? cal.base : 0, cupoPaid: cal ? cal.paid : null,
                activa: mIdx(mesAdd(plan.primerMes, plan.paid)) <= mIdx(appMes) });
   });
   installments[card].forEach(x => {
@@ -3874,13 +3941,14 @@ function cartSim(st) {
   const u = parse($('u-' + card).value);
   const u2 = st.pago.on ? Math.max(0, u - st.pago.monto) : u;
   const sin = Math.max(0, u2 - cupo);
-  return { cuotasMes, cupo, sin, total: cuotasMes + sin };
+  const com = comisionCalc(cartComision(st), appMes);
+  return { cuotasMes, cupo, sin, com, total: cuotasMes + sin + com };
 }
 function cartProyHtml(st) {
   const s = cartSim(st), appMes = cartAppMes(st), d = st.data;
   const cierra = (d.proxHasta && appMes === mesAdd(d.mes, 1)) ? ' (cierra el ' + cFmt(d.proxHasta) + ')' : '';
   return 'Facturación estimada de <b>' + escHtml(mesNombre(appMes)) + '</b>' + cierra + ':<br>' +
-    'Cuotas <b>' + clp(s.cuotasMes) + '</b> + compras sin cuotas <b>' + clp(s.sin) + '</b> = <b style="color:#00c8b4">' + clp(s.total) + '</b><br>' +
+    'Cuotas <b>' + clp(s.cuotasMes) + '</b> + compras sin cuotas <b>' + clp(s.sin) + '</b>' + (s.com ? ' + comisión <b>' + clp(s.com) + '</b>' : '') + ' = <b style="color:#00c8b4">' + clp(s.total) + '</b><br>' +
     '<span style="color:var(--muted)">Las compras sin cuotas salen de “Gastado” menos lo que ocupan tus cuotas. Mantén “Gastado” al día para que esto sea exacto.</span>';
 }
 function cartPagoPrev(st) {
@@ -3896,10 +3964,12 @@ function cartPagoBox(st) {
   let nota = '';
   if(p.motivo === 'ya') nota = 'Viene desmarcado porque ya descontaste el pago de esta cartola cuando la subiste antes.';
   else if(p.motivo === 'reg') nota = 'Viene desmarcado porque ya registraste este pago con “Pagar facturación”.';
+  else if(p.motivo === 'gastado') nota = 'Viene desmarcado porque tu “Gastado” (' + clp(parse($('u-' + st.card).value)) + ') ya es casi lo que ocupan tus cuotas (' + clp(p.piso) + '): el pago ya está descontado.';
   return '<div class="cart-box"><label class="cart-quitar"><input type="checkbox"' + (p.on ? ' checked' : '') + ' onchange="cartPagoOn(this.checked)"> <span><b>Ya pagué esta cartola</b>: descontar lo pagado de Gastado y Guardado, y calcular el mes siguiente</span></label>' +
     (p.on ? '<div class="inst-modal-row" style="margin-top:8px"><span class="inst-modal-lbl">Monto que pagaste</span><input type="text" class="inst-modal-inp" inputmode="numeric" value="' + (p.monto ? clp(p.monto) : '') + '" oninput="cartPagoMonto(this)"></div>' : '') +
     '<div id="cart-pago-prev" style="margin-top:8px">' + cartPagoPrev(st) + '</div>' +
-    (nota ? '<div style="margin-top:6px;color:var(--muted)">' + nota + '</div>' : '') + '</div>';
+    (nota ? '<div style="margin-top:6px;color:var(--muted)">' + nota + '</div>' : '') + '</div>' +
+    (st.data.comision ? '<div class="cart-box"><label class="cart-quitar"><input type="checkbox"' + (st.comOn ? ' checked' : '') + ' onchange="cart.comOn=this.checked;cartRender()"> <span>Sumar la <b>comisión mensual</b> del banco (' + clp(st.data.comision.monto) + ', se cobra el día ' + st.data.comision.dia + ') a la facturación de cada mes</span></label></div>' : '');
 }
 function cartPagoOn(v) { cart.pago.on = v; cartRender(); }
 function cartPagoMonto(el) {
@@ -4031,6 +4101,9 @@ function cartApply() {
     if(mIdx(getMes(card)) <= mIdx(d.mes)) mesFact[card] = mesAdd(d.mes, 1);
   }
   const prevC = cartolas[card];
+  undoMoney.comision = JSON.stringify(comisiones[card] || null);
+  if(st.data.comision) { const cm = cartComision(st); if(cm) comisiones[card] = cm; else delete comisiones[card]; }
+  const calib = cartCalib(st);
   const quitar = new Set();
   let nAct = 0, nNue = 0, nFin = 0;
   st.rows.forEach((r, idx) => {
@@ -4041,14 +4114,15 @@ function cartApply() {
       if(plan.done) { nFin++; return; }
       installments[card].push(Object.assign({
         id: Date.now() + idx, name: (r.alias || '').trim() || cAlias(l.desc), paid: plan.paid, card, fijo: 1, primerMes: plan.primerMes
-      }, campos));
+      }, campos, calib[idx] ? { cupoBase: calib[idx].base, cupoPaid: calib[idx].paid } : {}));
       nNue++;
     } else {
       const it = installments[card].find(i => String(i.id) === String(r.sel));
       if(!it) return;
       if(plan.done) { quitar.add(it.id); nFin++; return; }
       Object.assign(it, campos, { paid: plan.paid, primerMes: plan.primerMes, fijo: 1 });
-      delete it.ajuste;
+      delete it.ajuste; delete it.cupoBase; delete it.cupoPaid;
+      if(calib[idx]) { it.cupoBase = calib[idx].base; it.cupoPaid = calib[idx].paid; }
       nAct++;
     }
   });
@@ -4075,6 +4149,8 @@ function cartUndo(card) {
     $('u-' + card).value = c.undoMoney.u; run(card, 'u');
     $('r-' + card).value = c.undoMoney.r; run(card, 'r');
     mesFact[card] = c.undoMoney.mes;
+    const pc = JSON.parse(c.undoMoney.comision || 'null');
+    if(pc) comisiones[card] = pc; else delete comisiones[card];
   }
   delete c.undo; delete c.undoMoney; delete c.pagada;
   renderInst(card); totals(); updateCardSummary(); updateAllFacturacion(); save();
@@ -4108,6 +4184,7 @@ window.onload=async()=>{
     if(s.mesFact) mesFact = Object.assign({ black:'', tenpo:'', intl:'' }, s.mesFact);
     if(s.cartolas && typeof s.cartolas === 'object') cartolas = s.cartolas;
     if(s.cartolaMap && typeof s.cartolaMap === 'object') cartolaMap = s.cartolaMap;
+    if(s.comisiones && typeof s.comisiones === 'object') comisiones = s.comisiones;
     if(s.ultimoPago && typeof s.ultimoPago === 'object') ultimoPago = s.ultimoPago;
     if(tc) { $('tc-input').value = tc; }
     else { const t=localStorage.getItem('tc_usd'); if(t) $('tc-input').value=t; }
