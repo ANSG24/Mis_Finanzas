@@ -1349,6 +1349,10 @@
     display: flex; flex-direction: column; gap: 12px;
     max-height: 92vh; max-height: 92dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   }
+  #inst-modal, #pay-modal, #debt-sheet, #cart-sheet { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.35) transparent; }
+  #inst-modal::-webkit-scrollbar, #pay-modal::-webkit-scrollbar, #debt-sheet::-webkit-scrollbar, #cart-sheet::-webkit-scrollbar { width: 6px; }
+  #inst-modal::-webkit-scrollbar-track, #pay-modal::-webkit-scrollbar-track, #debt-sheet::-webkit-scrollbar-track, #cart-sheet::-webkit-scrollbar-track { background: transparent; margin: 14px 0; }
+  #inst-modal::-webkit-scrollbar-thumb, #pay-modal::-webkit-scrollbar-thumb, #debt-sheet::-webkit-scrollbar-thumb, #cart-sheet::-webkit-scrollbar-thumb { background: rgba(148,163,184,.35); border-radius: 3px; }
   #inst-modal-overlay.visible #inst-modal { transform: translateY(0); }
   #pay-overlay {
     position: fixed; inset: 0; z-index: 300;
@@ -1937,7 +1941,7 @@
         <input type="date" id="im-fecha" class="inst-modal-inp" oninput="updateInstPreview()" onchange="updateInstPreview()">
         <span class="inst-modal-hint">Si la pones, la app te sugiere en qué cuota vas según el día de corte de la tarjeta (⚙ Ajustes). Es solo referencia: las cuotas avanzan cuando tú pagas.</span>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end">
         <div class="inst-modal-row">
           <span class="inst-modal-lbl">Número de cuotas</span>
           <input type="number" id="im-cuotas" class="inst-modal-inp" placeholder="ej: 12" min="2" max="72" inputmode="numeric"
