@@ -3662,7 +3662,13 @@ function pendRender() {
   const n = pendList.length;
   const b = $('pend-banner');
   b.classList.toggle('show', n > 0);
-  $('pend-banner-txt').textContent = n === 1 ? '🛎 Tienes 1 compra nueva por revisar' : '🛎 Tienes ' + n + ' compras nuevas por revisar';
+  const soloPagos = n > 0 && pendList.every(x => x.tipo === 'pago');
+  const soloCompras = pendList.every(x => x.tipo !== 'pago');
+  $('pend-banner-txt').textContent = soloCompras
+    ? (n === 1 ? '🛎 Tienes 1 compra nueva por revisar' : '🛎 Tienes ' + n + ' compras nuevas por revisar')
+    : soloPagos
+      ? (n === 1 ? '🛎 Tienes 1 pago nuevo por revisar' : '🛎 Tienes ' + n + ' pagos nuevos por revisar')
+      : '🛎 Tienes ' + n + ' avisos nuevos por revisar';
   const box = $('pend-list');
   if(!$('pend-overlay').classList.contains('open')) return;
   if(!n) { pendCerrar(); return; }
@@ -3671,8 +3677,11 @@ function pendRender() {
   box.innerHTML = pendList.map(it => {
     const card = pendAdivinar(it), usd = card === 'intl';
     const sel = c => c === card ? ' selected' : '';
+    const pago = it.tipo === 'pago';
+    const nombre = pago ? '💳 Pago a tu tarjeta' : (it.comercio || 'Sin nombre');
+    const extra = pago ? '' : (it.cuotas > 1 ? ' · ' + it.cuotas + ' cuotas' : '');
     return `<div class="pend-item" data-id="${escHtml(it.id)}">
-      <div class="pend-top"><span class="pend-name">${escHtml(it.comercio || 'Sin nombre')}</span><span class="pend-when">${escHtml(pendCuando(it.t))}</span></div>
+      <div class="pend-top"><span class="pend-name">${escHtml(nombre)}</span><span class="pend-when">${escHtml(pendCuando(it.t))}</span></div>
       <div class="pend-row">
         <input class="inst-modal-inp pend-monto" inputmode="decimal" oninput="pendFmtInput(this)" value="${escHtml(pendFmtMonto(pendMonto(it.monto, usd), usd))}" aria-label="Monto">
         <select class="inst-modal-inp pend-card" onchange="pendCambioTarjeta('${escHtml(it.id)}')" aria-label="Tarjeta">
@@ -3681,10 +3690,10 @@ function pendRender() {
           <option value="intl"${sel('intl')}>Black INTL (USD)</option>
         </select>
       </div>
-      <div class="pend-raw">Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}</div>
+      <div class="pend-raw">${pago ? 'Al aprobar, baja el "Gastado" de la tarjeta (no toca tu Guardado) · ' : ''}Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
       <div class="pend-actions">
         <button class="pend-ok" onclick="pendAprobar('${escHtml(it.id)}')">✓ Aprobar</button>
-        <button class="pend-cuotas" onclick="pendACuotas('${escHtml(it.id)}')">En cuotas</button>
+        ${pago ? '' : `<button class="pend-cuotas" onclick="pendACuotas('${escHtml(it.id)}')">En cuotas</button>`}
         <button class="pend-no" onclick="pendDescartar('${escHtml(it.id)}')" title="Descartar">✕</button>
       </div>
     </div>`;
@@ -3735,6 +3744,18 @@ function pendSumar(card, monto) {
     run(card, 'u');
   }
 }
+// Un pago a la tarjeta baja solo el "Gastado" (nunca el Guardado)
+function pendRestar(card, monto) {
+  if(card === 'intl') {
+    const u = parseFloat(($('u-intl').value || '').replace(',', '.')) || 0;
+    $('u-intl').value = (Math.max(0, Math.round((u - monto) * 100) / 100)).toFixed(2);
+    runUSD('intl', 'u');
+  } else {
+    const u = parse($('u-' + card).value);
+    $('u-' + card).value = clp(Math.max(0, u - monto));
+    run(card, 'u');
+  }
+}
 async function pendResolver(ids) {
   if(!ids.length || !cloudConfigured() || !cloudReady) return;
   try { await cloudCall({ action: 'resolver', ids: ids }); } catch(e) { /* se reintenta en la próxima carga */ }
@@ -3742,7 +3763,7 @@ async function pendResolver(ids) {
 function pendAprobar(id) {
   const d = pendLeer(id); if(!d) return;
   pendMarcar(id);
-  pendSumar(d.card, d.monto);
+  if(d.it.tipo === 'pago') pendRestar(d.card, d.monto); else pendSumar(d.card, d.monto);
   pendResolver([id]);
   pendRender();
 }
@@ -3753,7 +3774,7 @@ function pendDescartar(id) {
   pendRender();
 }
 function pendACuotas(id) {
-  const d = pendLeer(id); if(!d) return;
+  const d = pendLeer(id); if(!d || d.it.tipo === 'pago') return;
   pendCuotas = { id: id };
   pendCerrar();
   openAddInst(d.card);
@@ -3761,6 +3782,7 @@ function pendACuotas(id) {
   $('im-name').value  = d.it.comercio || '';
   $('im-total').value = clp(d.card === 'intl' ? Math.round(d.monto * getTC()) : d.monto);
   $('im-fecha').value = pendFechaISO(d.it.t);
+  if(d.it.cuotas > 1) $('im-cuotas').value = d.it.cuotas;
   updateInstPreview();
   setTimeout(() => $('im-cuotas').focus(), 350);
 }
