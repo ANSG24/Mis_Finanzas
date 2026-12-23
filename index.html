@@ -2813,14 +2813,12 @@ function deleteInst(card, id) {
   renderInst(card); totals(); updateCardSummary(); save();
 }
 
-// Comisión mensual del banco: se suma a los meses que vienen y, en el mes de hoy, solo si aún no se carga
-// (después del día del cargo ya viene incluida en "Gastado")
+// Comisión mensual del banco: con el interruptor encendido se suma a la facturación del mes actual y de los que vienen.
+// Si tu "Gastado" ya la trae incluida, apaga el interruptor para no contarla dos veces.
 function comisionCalc(c, mes) {
   if(!c || !(c.monto > 0) || c.on === false) return 0;
   const hoy = new Date(), hm = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0');
-  if(mes > hm) return c.monto;
-  if(mes === hm) return hoy.getDate() < (c.dia || 20) ? c.monto : 0;
-  return 0;
+  return mes >= hm ? c.monto : 0;
 }
 function renderComRow(card) {
   const el = $('com-row-' + card); if(!el) return;
