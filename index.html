@@ -2828,21 +2828,41 @@ function renderComRow(card) {
          : '<a style="margin:0" onclick="editComision(\'' + card + '\')">agregar monto</a>') + '</div>' +
     '<button type="button" class="com-sw' + (on ? ' on' : '') + '" aria-label="Considerar comisión mensual" onclick="toggleComision(\'' + card + '\')"></button>';
 }
+// Cuando enciendes el interruptor, la comisión se suma al "Gastado" (así cuadra con el cupo usado del banco)
+// y queda anotado el mes (mesIncl) para no sumarla otra vez en la facturación. Al apagarlo se resta.
+function comEnGastado(card, mes) { const c = comisiones[card]; return !!(c && c.on !== false && c.mesIncl && c.mesIncl === mes); }
+function ajustarGastado(card, delta) {
+  if(card === 'intl' || !delta) return;
+  const f = $('u-' + card); if(!f) return;
+  f.value = clp(Math.max(0, parse(f.value) + delta));
+  run(card, 'u');
+}
 function editComision(card) {
   const c = comisiones[card] || {};
   const v = prompt('Monto de la comisión mensual de administración (CLP):', c.monto || '');
   if(v === null) return;
   const n = parseInt(String(v).replace(/\D/g, ''), 10);
-  if(!(n > 0)) { delete comisiones[card]; }
-  else comisiones[card] = { monto: n, dia: c.dia || 20, on: true };
+  const mes = getMes(card), estabaIncl = comEnGastado(card, mes);
+  if(!(n > 0)) { if(estabaIncl) ajustarGastado(card, -c.monto); delete comisiones[card]; }
+  else {
+    comisiones[card] = { monto: n, dia: c.dia || 20, on: true };
+    if(estabaIncl) { comisiones[card].mesIncl = mes; ajustarGastado(card, n - c.monto); }
+  }
   renderAllInst(); totals(); updateCardSummary(); save();
 }
 function toggleComision(card) {
   const c = comisiones[card]; if(!c || !(c.monto > 0)) { editComision(card); return; }
-  c.on = (c.on === false);
+  const mes = getMes(card);
+  if(c.on === false) {
+    c.on = true; c.mesIncl = mes; ajustarGastado(card, c.monto);
+  } else {
+    if(c.mesIncl === mes) ajustarGastado(card, -c.monto);
+    c.on = false; delete c.mesIncl;
+  }
   renderAllInst(); totals(); updateCardSummary(); save();
 }
-function comisionMes(card, mes) { return card === 'intl' ? 0 : comisionCalc(comisiones[card], mes); }
+// Comisión que falta sumar en la facturación de ese mes (0 si ya está dentro del Gastado)
+function comisionMes(card, mes) { return card === 'intl' || comEnGastado(card, mes) ? 0 : comisionCalc(comisiones[card], mes); }
 function instMonthly(inst) {
   if(inst.cuotaValor > 0) return inst.cuotaValor;   // valor exacto que cobra el banco (con interés)
   if(!inst.total || !inst.cuotas || inst.cuotas <= 0) return 0;
@@ -2957,8 +2977,9 @@ function factDetalle(card) {
   const abono = gastado > 0 || deuda > 0 ? Math.max(0, deuda - gastado) : 0;
   // El banco cobra la comisión con o sin cuotas, pero solo si ese mes se facturó algo
   const comision = (sinCuotas + cuotaMes > 0.5) ? comisionMes(card, getMes(card)) : 0;
+  const comInc = comEnGastado(card, getMes(card)) ? (comisiones[card].monto || 0) : 0;   // ya está dentro del Gastado
   const net = sinCuotas + cuotaMes + comision - abono;
-  return { isUSD, tc, gastado, deuda, sinCuotas, cuotaMes, comision, abono, net,
+  return { isUSD, tc, gastado, deuda, sinCuotas, cuotaMes, comision, comInc, abono, net,
            total: Math.max(0, net), saldoFavor: Math.max(0, -net) };
 }
 function calcFacturacion(card) {
@@ -3005,7 +3026,7 @@ function updateFacturacion(card) {
   { const lb = $('inst-month-lbl-' + card); if(lb) lb.textContent = 'Facturación de ' + mesNombre(getMes(card));
     const sb = $('inst-sub-' + card);
     if(sb) { const dd = factDetalle(card); const cm = comisiones[card];
-      sb.innerHTML = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : '') + (dd.abono > 0.5 ? ' − abono adelantado ' + fmt(dd.abono) : '') + (dd.saldoFavor > 0.5 ? '<br>Saldo a favor que pasa al mes siguiente: ' + fmt(dd.saldoFavor) : ''); } }
+      sb.innerHTML = 'Cuotas ' + fmt(dd.cuotaMes) + ' + compras sin cuotas ' + fmt(dd.sinCuotas) + (dd.comision ? ' + comisión ' + fmt(dd.comision) : '') + (dd.comInc ? ' (incluye comisión ' + fmt(dd.comInc) + ')' : '') + (dd.abono > 0.5 ? ' − abono adelantado ' + fmt(dd.abono) : '') + (dd.saldoFavor > 0.5 ? '<br>Saldo a favor que pasa al mes siguiente: ' + fmt(dd.saldoFavor) : ''); } }
   $('inst-month-' + card).style.color = '#00c8b4';
   $('inst-debt-'  + card).textContent = fmt(deudaTotal);
   billing.style.display = 'flex';
@@ -4423,7 +4444,7 @@ function cartApply() {
   }
   const prevC = cartolas[card];
   undoMoney.comision = JSON.stringify(comisiones[card] || null);
-  if(st.data.comision) { const cm = cartComision(st); if(cm) comisiones[card] = cm; else delete comisiones[card]; }
+  if(st.data.comision) { const cm = cartComision(st), antes = comisiones[card]; if(cm) { if(antes && antes.mesIncl && cm.on !== false) cm.mesIncl = antes.mesIncl; comisiones[card] = cm; } else delete comisiones[card]; }
   const calib = cartCalib(st);
   const quitar = new Set();
   let nAct = 0, nNue = 0, nFin = 0;
