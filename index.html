@@ -2813,7 +2813,7 @@ function deleteInst(card, id) {
   renderInst(card); totals(); updateCardSummary(); save();
 }
 
-// Comisión mensual del banco: con el interruptor encendido se suma a la facturación del mes actual y de los que vienen.
+// Comisión mensual del banco: con el interruptor encendido se suma a la facturación del mes actual y de los que vienen (solo si ese mes hay algo facturado).
 // Si tu "Gastado" ya la trae incluida, apaga el interruptor para no contarla dos veces.
 function comisionCalc(c, mes) {
   if(!c || !(c.monto > 0) || c.on === false) return 0;
@@ -2955,7 +2955,8 @@ function factDetalle(card) {
   // Abono a favor: si el cupo usado es menor que lo que ocupan las cuotas, la diferencia es dinero ya pagado
   // por adelantado; el banco lo descuenta de la facturación.
   const abono = gastado > 0 || deuda > 0 ? Math.max(0, deuda - gastado) : 0;
-  const comision = comisionMes(card, getMes(card));
+  // El banco cobra la comisión con o sin cuotas, pero solo si ese mes se facturó algo
+  const comision = (sinCuotas + cuotaMes > 0.5) ? comisionMes(card, getMes(card)) : 0;
   const net = sinCuotas + cuotaMes + comision - abono;
   return { isUSD, tc, gastado, deuda, sinCuotas, cuotaMes, comision, abono, net,
            total: Math.max(0, net), saldoFavor: Math.max(0, -net) };
@@ -3142,7 +3143,7 @@ function renderCalendario() {
     if(!keys.length) { sec.style.display = 'none'; return; }
     sec.style.display = '';
     const fmt = v => v > 0 ? (isUSD ? v.toFixed(2) : clp(Math.round(v))) : '–';
-    const coms = {}; keys.forEach(k => { coms[k] = comisionMes(c, k); });
+    const coms = {}; keys.forEach(k => { coms[k] = (meses[k].cuotas + meses[k].sin > 0.5) ? comisionMes(c, k) : 0; });
     const hayCom = keys.some(k => coms[k] > 0);
     const hayAb = keys.some(k => (meses[k].abono || 0) > 0.5);
     let h = '<span class="cal-h">Mes</span><span class="cal-h" style="text-align:right">Cuotas</span><span class="cal-h" style="text-align:right">Compras</span>' +
@@ -3361,8 +3362,8 @@ function updateMensual(ts) {
 
   let dm = 0;
   ['black','tenpo'].forEach(c => {
-    if(installments[c].length > 0) dm += calcFacturacion(c).facturacion;
-    else dm += parse($(`u-${c}`).value);
+    // sin cuotas, la facturación es el Gastado más la comisión (si el interruptor está encendido)
+    dm += calcFacturacion(c).facturacion;
   });
   if(installments['intl'].length > 0) dm += Math.round(calcFacturacion('intl').facturacion * getTC());
   else dm += Math.round((parseFloat(($('u-intl').value||'').replace(',','.'))||0) * getTC());
