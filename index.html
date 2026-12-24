@@ -1253,6 +1253,10 @@
     background: rgba(255,208,96,.14); border: 1px solid rgba(255,208,96,.40);
     color: var(--gold); font-family: var(--sans); font-size: 13px; font-weight: 600;
   }
+  .int-aviso { margin:0 0 14px; padding:12px 14px; border-radius:14px; background:rgba(255,93,108,.07); border:1px solid rgba(255,93,108,.30); font-size:13px; line-height:1.5; }
+  .int-aviso small { opacity:.8; }
+  .int-bt { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  .int-bt button { cursor:pointer; padding:6px 12px; border-radius:10px; background:transparent; border:1px solid rgba(255,93,108,.4); color:inherit; font-size:12px; }
   #pend-overlay {
     position: fixed; inset: 0; z-index: 310;
     background: rgba(0,0,0,.55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
@@ -1327,7 +1331,7 @@
   .an-bar { height:6px; border-radius:3px; background:var(--border); overflow:hidden; margin-top:5px; }
   .an-bar > i { display:block; height:100%; border-radius:3px; }
   .an-donut { display:flex; gap:14px; align-items:center; }
-  .an-donut svg { width:130px; height:130px; flex:none; transform:rotate(-90deg); }
+  .an-donut svg { width:130px; height:130px; flex:none; transform:rotate(-90deg); overflow:visible; }
   .an-leg { flex:1; min-width:0; font-size:12px; }
   .an-leg div { display:flex; align-items:center; gap:6px; padding:3px 0; cursor:pointer; }
   .an-leg i { width:9px; height:9px; border-radius:50%; flex:none; }
@@ -1552,6 +1556,8 @@
     <span id="pend-banner-txt"></span>
     <button onclick="pendAbrir()">Revisar</button>
   </div>
+
+  <div id="int-avisos"></div>
 
   <!-- ══ RESUMEN ══ -->
   <div id="summary-grid" class="summary-grid fadein" style="animation-delay:.10s">
@@ -1981,7 +1987,7 @@
   <div class="section-label fadein" style="animation-delay:.3s">// análisis e historial</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
     <button class="an-open-btn" style="padding:14px;font-size:14px" onclick="compraManual()"><span>＋ Agregar compra<small>si el correo no la leyó</small></span></button>
-    <button class="an-open-btn" style="padding:14px;font-size:14px" onclick="regAbrir()"><span>🧾 Compras del mes<small>desde la facturación</small></span></button>
+    <button class="an-open-btn" style="padding:14px;font-size:14px" onclick="regAbrir()"><span>🧾 Compras del mes<small id="reg-badge">desde la facturación</small></span></button>
   </div>
   <div style="margin-bottom:28px"><button class="an-open-btn" onclick="anAbrir()"><span>📊 Análisis de tus tarjetas<small>Gastos por categoría · cobros del banco · consejos · glosario</small></span><span>›</span></button></div>
 
@@ -2512,6 +2518,8 @@ async function loadDebts() {
 
 /* ═════════ RESUMEN TARJETAS ═════════ */
 function updateCardSummary() {
+  try { regBadge(); } catch(e) {}
+  try { intRender(); } catch(e) {}
   const bU = parse($('u-black').value);
   const bR = parse($('r-black').value);
   const tU = parse($('u-tenpo').value);
@@ -3497,8 +3505,14 @@ function getFullState() {
     cartolas: cartolas,
     historial: historial,
     registro: registro.slice(-2000),
+    regInicio: regInicio,
     comercios: comercios,
     notasMov: notasMov,
+    catMov: catMov,
+    subsNo: subsNo,
+    subsMan: subsMan,
+    intOculto: intOculto,
+    intOff: intOff,
     categorias: categorias,
     cupos: { black: CUPO.black, tenpo: CUPO.tenpo },
     cupoFecha: cupoFecha,
@@ -3917,7 +3931,8 @@ function pendInit() {
 
 
 /* ═════════ REGISTRO DE COMPRAS (historial desde la fecha de facturación) ═════════ */
-let registro = [];   // {id, f:'YYYY-MM-DD', h:'HH:MM', card, tipo:'compra'|'abono'|'pago', comercio, monto, cuotas, src}
+let registro = [];
+let regInicio = '';   // fecha desde la que empecé a registrar compras (lo anterior no se espera en el registro)   // {id, f:'YYYY-MM-DD', h:'HH:MM', card, tipo:'compra'|'abono'|'pago', comercio, monto, cuotas, src}
 const regNom = { black: 'Black', tenpo: 'Tenpo', intl: 'Black INTL' };
 function regFecha(t) {
   const d = new Date(t || Date.now());
@@ -3932,15 +3947,33 @@ function regAgregar(x) {
   save();
 }
 // Período de facturación al que pertenece una fecha: con día de corte, la compra se factura en el corte siguiente
+function corteDe(card) {
+  const c = getCortes()[card] || 0; if(c) return c;
+  const l = histLista(card); if(!l.length) return 0;
+  const d = parseInt(String(l[l.length - 1].fechaEstado || '').slice(8, 10), 10);   // día de la última cartola
+  return d >= 1 && d <= 31 ? d : 0;
+}
+function regInicioFecha() {
+  if(regInicio) return regInicio;
+  return registro.reduce((m, r) => (!m || r.f < m) ? r.f : m, '');
+}
+function regIniSet(v) { regInicio = v || ''; save(); regRender(); }
+function regProxCorte(card) {
+  const c = corteDe(card); if(!c) return null;
+  const hoy = new Date(), mk = (y, m) => new Date(y, m, Math.min(c, new Date(y, m + 1, 0).getDate()));
+  let d = mk(hoy.getFullYear(), hoy.getMonth());
+  if(d < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) d = mk(hoy.getFullYear(), hoy.getMonth() + 1);
+  return { d, dias: Math.round((d - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) / 86400000) };
+}
 function regPeriodo(card, f) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f || ''); if(!m) return '';
-  const corte = getCortes()[card] || 0, key = m[1] + '-' + m[2];
+  const corte = corteDe(card), key = m[1] + '-' + m[2];
   if(!corte) return key;
   const dim = new Date(+m[1], +m[2], 0).getDate();
   return +m[3] > Math.min(corte, dim) ? mesAdd(key, 1) : key;
 }
 function regDesde(card, per) {   // primer día del período (el día siguiente al corte anterior)
-  const corte = getCortes()[card] || 0; if(!corte) return per + '-01';
+  const corte = corteDe(card); if(!corte) return per + '-01';
   const ant = mesAdd(per, -1), dim = new Date(+ant.slice(0, 4), +ant.slice(5), 0).getDate();
   const d = Math.min(corte, dim) + 1;
   return d > dim ? mesAdd(ant, 1) + '-01' : ant + '-' + String(d).padStart(2, '0');
@@ -3981,11 +4014,55 @@ function regConciliar(card, per, filas) {
     const g = hallar(0, 0, 0, []);
     if(g) { g.forEach(r => { par[r.id] = { m, g: true }; }); usadoM.add(m.id); }
   });
-  return {
-    h, par,
-    faltan: compras.filter(r => !par[r.id]),
-    sinReg: nuevasC.filter(m => !usadoM.has(m.id))
-  };
+  // mismo comercio y fecha, pero con otro monto: probablemente es el mismo movimiento mal anotado
+  let faltan = compras.filter(r => !par[r.id]), sinReg = nuevasC.filter(m => !usadoM.has(m.id));
+  const difiere = [], pal = t => comKey(t).split(/[\s*(]+/)[0];
+  faltan.slice().forEach(r => {
+    const m = sinReg.find(x => cerca(r, x) && pal(r.comercio).length >= 4 && pal(x.d) === pal(r.comercio));
+    if(m) { difiere.push({ r, m }); faltan = faltan.filter(y => y !== r); sinReg = sinReg.filter(y => y !== m); }
+  });
+  const ini = regInicioFecha();
+  const previas = ini ? sinReg.filter(m => m.f < ini) : [];
+  sinReg = sinReg.filter(m => !previas.includes(m));
+  return { h, par, faltan, sinReg, difiere, previas,
+    cargos: movsC.filter(m => m.t === 'cargo' && m.v > 0),
+    cuotasAnt: movsC.filter(m => m.t === 'cuota' && m.n > 1) };
+}
+// Lo que nombraste o categorizaste en la compra registrada se copia al nombre que usa el banco (y al revés), para que la próxima vez ya venga bien
+function regAprender(con, filas) {
+  let ch = false;
+  const elegida = (k, desc) => { const c = comercios[k]; return c && c.cat && c.cat !== catSugerida(desc) ? c.cat : ''; };
+  filas.forEach(r => {
+    const pr = con.par[r.id]; if(!pr || pr.g || r.tipo !== 'compra' || !r.comercio) return;
+    const m = pr.m, kR = comKey(r.comercio), kM = comKey(m.d); if(!kR || !kM || kR === kM) return;
+    const cr = comercios[kR] || {}, cm = comercios[kM] || {};
+    if(cr.alias && !cm.alias) { comercios[kM] = Object.assign({ cat: cm.cat || catSugerida(m.d) }, cm, { alias: cr.alias }); ch = true; }
+    else if(cm.alias && !cr.alias) { comercios[kR] = Object.assign({ cat: cr.cat || catSugerida(r.comercio) }, cr, { alias: cm.alias }); ch = true; }
+    const eR = elegida(kR, r.comercio), eM = elegida(kM, m.d);
+    if(eR && !eM) { comercios[kM] = Object.assign({ alias: '' }, comercios[kM], { cat: eR }); ch = true; }
+    else if(eM && !eR) { comercios[kR] = Object.assign({ alias: '' }, comercios[kR], { cat: eM }); ch = true; }
+    if(r.cat && !catMov[m.id]) { catMov[m.id] = r.cat; ch = true; }
+  });
+  if(ch) save();
+}
+// Cuántas diferencias hay hoy entre lo registrado y la última cartola de cada tarjeta
+function regDifs() {
+  let n = 0;
+  ['black', 'tenpo'].forEach(card => {
+    const l = histLista(card); if(!l.length) return;
+    const per = String(l[l.length - 1].fechaEstado || '').slice(0, 7);
+    const filas = registro.filter(r => r.card === card && regPeriodo(card, r.f) === per);
+    if(!filas.length) return;
+    const con = regConciliar(card, per, filas);
+    if(con) n += con.faltan.length + con.sinReg.length + con.difiere.length;   // lo anterior al inicio del registro no cuenta
+  });
+  return n;
+}
+function regBadge() {
+  const el = $('reg-badge'); if(!el) return;
+  let n = 0; try { n = regDifs(); } catch(e) {}
+  el.textContent = n ? '⚠ ' + n + (n === 1 ? ' diferencia' : ' diferencias') + ' con la cartola' : 'desde la facturación';
+  el.style.color = n ? '#f5b301' : '';
 }
 function regRender() {
   const hoyF = regFecha(Date.now()).f;
@@ -4006,22 +4083,41 @@ function regRender() {
   const ico = { compra: '🛍', abono: '↩', pago: '✓' }, etq = { compra: '', abono: 'Abono', pago: 'Pago de facturación' };
   const desde = regDesde(base, per), dd = desde.split('-');
   const con = base === 'intl' ? null : regConciliar(base, per, filas);
+  if(con) regAprender(con, filas);
   let h = '<h3>🧾 Compras del mes</h3>' +
-    '<p>Lo que has aprobado o agregado, ordenado por período de facturación' + (getCortes()[base] ? ' (corte día ' + getCortes()[base] + ')' : ' (por mes calendario; define el día de corte en la tarjeta para ajustarlo)') + '. Toca una compra para ponerle tu nombre.</p>' +
+    '<p>Lo que has aprobado o agregado, ordenado por período de facturación' + (corteDe(base) ? ' (corte día ' + corteDe(base) + (getCortes()[base] ? '' : ', tomado de tu última cartola') + ')' : ' (por mes calendario; define el día de corte en la tarjeta para ajustarlo)') + '. Toca una compra para ponerle tu nombre.</p>' +
     '<label>Tarjeta</label><select onchange="regSel.card=this.value;regSel.per=\'\';regRender()">' +
       ['black', 'tenpo', 'intl'].map(c => '<option value="' + c + '"' + (regSel.card === c ? ' selected' : '') + '>' + regNom[c] + '</option>').join('') + '</select>' +
     '<label>Facturación de</label><select onchange="regSel.per=this.value;regRender()">' +
       lista.map(k => '<option value="' + k + '"' + (k === per ? ' selected' : '') + '>' + mesNombre(k) + (k === actual ? ' (en curso)' : '') + '</option>').join('') + '</select>' +
-    '<p style="margin-top:8px;font-size:11px">Desde el ' + dd[2] + '/' + dd[1] + '/' + dd[0] + '</p>' +
+    '<p style="margin-top:8px;font-size:11px">Este período va desde el ' + dd[2] + '/' + dd[1] + '/' + dd[0] + (per === actual && regProxCorte(base) ? ' hasta el corte del ' + String(regProxCorte(base).d.getDate()).padStart(2, '0') + '/' + String(regProxCorte(base).d.getMonth() + 1).padStart(2, '0') + ' (faltan ' + regProxCorte(base).dias + (regProxCorte(base).dias === 1 ? ' día)' : ' días)') : '') + '. Al llegar el corte empieza uno nuevo.</p>' +
+    (regInicioFecha() ? '<label>Empecé a registrar el</label><input type="date" value="' + regInicioFecha() + '" onchange="regIniSet(this.value)"><p style="margin-top:4px;font-size:11px">Las compras de la cartola anteriores a esta fecha no se esperan en tu lista.</p>' : '') +
     '<div class="ej">Compras <b>' + clp(Math.round(sumC)) + '</b>' + (sumP > 0 ? ' · Abonos y pagos <b>' + clp(Math.round(sumP)) + '</b>' : '') + ' · ' + filas.length + (filas.length === 1 ? ' movimiento' : ' movimientos') + '</div>';
   if(con) {
-    const ok = !con.faltan.length && !con.sinReg.length;
+    const ok = !con.faltan.length && !con.sinReg.length && !con.difiere.length;
+    const kv = (m) => '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border)"><span>' + escHtml(anAlias(m)) + '<small style="display:block;color:var(--muted2)">' + cFmt(m.f) + (m.N > 1 ? ' · ' + m.N + ' cuotas' : '') + '</small></span><span><b>' + anM(m.m) + '</b>';
+    const suma = (l, f) => l.reduce((t, x) => t + f(x), 0);
+    const porK = {}; con.cargos.forEach(m => { const k = m.k || 'otro'; porK[k] = (porK[k] || 0) + m.v; });
+    const kn = { comision: 'comisión de administración', interes: 'intereses', impuesto: 'impuestos', seguro: 'seguros', otro: 'otros cargos' };
+    const faltanTxt = r => (con.h.hasta && r.f > con.h.hasta) ? 'es posterior al corte de esa cartola, va en la siguiente' : (con.h.desde && r.f < con.h.desde) ? 'es anterior al período de esa cartola' : 'el banco no la cobró en este período; revisa si está repetida o si el monto o la fecha están mal';
     h += '<div class="ej" style="' + (ok ? '' : 'background:rgba(245,179,1,.08);border-color:rgba(245,179,1,.3)') + '"><b>' + (ok ? '✅ Cuadra con la cartola' : '⚠ No cuadra del todo con la cartola') + '</b> del ' + cFmt(con.h.fechaEstado) +
-      '<br>Coinciden ' + (filas.filter(r => con.par[r.id]).length) + ' de ' + filas.length + ' movimientos.' +
-      (con.faltan.length ? '<br>Registradas que <b>no aparecen en la cartola</b> (' + con.faltan.length + ', ' + clp(Math.round(con.faltan.reduce((s, r) => s + r.monto, 0))) + '): revisa que no estén repetidas o que no sean de otro período.' : '') +
-      (con.sinReg.length ? '<br>En la cartola y <b>sin registrar</b> (' + con.sinReg.length + ', ' + clp(Math.round(con.sinReg.reduce((s, m) => s + m.m, 0))) + '):' +
-        con.sinReg.map(m => '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border)"><span>' + escHtml(anAlias(m)) + '<small style="display:block;color:var(--muted2)">' + cFmt(m.f) + (m.N > 1 ? ' · ' + m.N + ' cuotas' : '') + '</small></span><span><b>' + anM(m.m) + '</b> <button class="an-btn" style="margin:0 0 0 6px;padding:6px 10px" onclick="regDesdeCartola(\'' + m.id + '\')">Agregar</button></span></div>').join('') : '') +
+      '<br>Coinciden ' + (filas.filter(r => con.par[r.id]).length) + ' de ' + filas.length + ' movimientos registrados.' +
+      (con.difiere.length ? '<br><br>Con <b>monto distinto</b> (' + con.difiere.length + '):' +
+        con.difiere.map(({ r, m }) => '<div style="padding:6px 0;border-top:1px solid var(--border)">' + escHtml(apodoDe(r.comercio) || r.comercio) + '<small style="display:block;color:var(--muted2)">Registraste ' + clp(Math.round(r.monto)) + ' · la cartola dice ' + anM(m.m) + ' (diferencia ' + clp(Math.round(Math.abs(m.m - r.monto))) + ')</small>' +
+          '<button class="an-btn" style="margin:6px 0 0;padding:6px 10px" onclick="regCorregir(\'' + r.id + '\',' + m.m + ')">Usar el monto de la cartola</button></div>').join('') : '') +
+      (con.faltan.length ? '<br><br>Registradas que <b>no aparecen en la cartola</b> (' + con.faltan.length + ', ' + clp(Math.round(suma(con.faltan, r => r.monto))) + '):' +
+        con.faltan.map(r => '<div style="padding:6px 0;border-top:1px solid var(--border)">' + escHtml(apodoDe(r.comercio) || r.comercio) + ' · <b>' + clp(Math.round(r.monto)) + '</b><small style="display:block;color:var(--muted2)">' + faltanTxt(r) + '</small></div>').join('') : '') +
+      (con.sinReg.length ? '<br><br>En la cartola y <b>sin registrar</b> (' + con.sinReg.length + ', ' + clp(Math.round(suma(con.sinReg, m => m.m))) + '), ya con el registro en marcha:' +
+        con.sinReg.map(m => kv(m) + ' <button class="an-btn" style="margin:0 0 0 6px;padding:6px 10px" onclick="regDesdeCartola(\'' + m.id + '\')">Agregar</button></span></div>').join('') : '') +
       '</div>';
+    // Por qué puede no cuadrar: lo que la cartola trae y no es una compra tuya del período
+    const expl = [];
+    if(con.previas.length) expl.push('<b>' + con.previas.length + (con.previas.length === 1 ? ' compra anterior' : ' compras anteriores') + ' al registro</b> (' + clp(Math.round(suma(con.previas, m => m.m))) + '): son de antes del ' + regInicioFecha().split('-').reverse().join('/') + ', cuando aún no registrabas. No se esperan en tu lista.');
+    ['comision', 'interes', 'impuesto', 'seguro', 'otro'].forEach(k => { if(porK[k]) expl.push('<b>' + clp(Math.round(porK[k])) + ' de ' + kn[k] + '</b>: lo cobra el banco, no es una compra y no llega por correo.'); });
+    if(con.cuotasAnt.length) expl.push('<b>' + con.cuotasAnt.length + ' ' + (con.cuotasAnt.length === 1 ? 'cuota' : 'cuotas') + ' de compras anteriores</b> (' + clp(Math.round(suma(con.cuotasAnt, m => m.v))) + '): vienen de compras en cuotas de meses pasados, no de este período.');
+    const pend = filas.filter(r => r.tipo === 'compra' && !con.par[r.id] && con.h.hasta && r.f > con.h.hasta);
+    if(pend.length) expl.push('<b>' + pend.length + (pend.length === 1 ? ' registrada posterior' : ' registradas posteriores') + ' al corte</b>: irán en la próxima cartola.');
+    h += '<div class="ej"><b>Por qué puede no cuadrar</b>' + (expl.length ? '<ul style="margin:8px 0 0 18px;padding:0">' + expl.map(x => '<li style="margin-bottom:6px">' + x + '</li>').join('') + '</ul>' : '<br>No hay nada pendiente de explicar en este período.') + '</div>';
   } else if(base !== 'intl') {
     h += '<p style="font-size:11px">Cuando subas la cartola de este período, aquí se compara con lo que registraste para ver si todo cuadra.</p>';
   }
@@ -4031,7 +4127,7 @@ function regRender() {
     const pr = con && con.par[r.id];
     const chip = !con || base === 'intl' ? '' : pr ? ' · <span style="color:var(--green)">✓ ' + (pr.g ? 'en la cartola (junto a otras)' : 'en la cartola') + '</span>' : (r.tipo === 'compra' ? ' · <span style="color:#f5b301">⚠ no está en la cartola</span>' : '');
     h += '<div class="reg-row" style="cursor:pointer" onclick="regEditar(\'' + r.id + '\')"><span>' + ico[r.tipo] + '</span><span>' + escHtml(nom) +
-      '<small>' + fd(r) + ' · ' + regNom[r.card] + (r.cuotas > 1 ? ' · ' + r.cuotas + ' cuotas' : '') + (r.tipo === 'abono' && /^Abono/.test(r.comercio) ? '' : (etq[r.tipo] && r.comercio !== etq[r.tipo] ? ' · ' + etq[r.tipo] : '')) + (r.src === 'manual' ? ' · a mano' : '') + chip + '</small>' +
+      '<small>' + fd(r) + ' · ' + regNom[r.card] + (r.cuotas > 1 ? ' · ' + r.cuotas + ' cuotas' : '') + (r.tipo === 'abono' && /^Abono/.test(r.comercio) ? '' : (etq[r.tipo] && r.comercio !== etq[r.tipo] ? ' · ' + etq[r.tipo] : '')) + (r.src === 'manual' ? ' · a mano' : '') + (r.tipo === 'compra' && r.comercio ? ' · ' + catInfo(regCat(r)).e + ' ' + escHtml(catInfo(regCat(r)).n) : '') + chip + '</small>' +
       (ap && r.comercio ? '<small>Original: ' + escHtml(r.comercio) + '</small>' : '') + (r.nota ? '<small>📝 ' + escHtml(r.nota) + '</small>' : '') + '</span>' +
       '<b style="' + (r.tipo !== 'compra' ? 'color:var(--green)' : '') + '">' + (r.tipo !== 'compra' ? '−' : '') + fm(r) + '</b>' +
       '<button class="reg-x" title="Quitar del historial (no cambia el Gastado)" onclick="event.stopPropagation();regQuitar(\'' + r.id + '\')">✕</button></div>';
@@ -4050,6 +4146,8 @@ function regEditar(id) {
     (solo ? '<br>Nombre original (no se borra): <b>' + escHtml(r.comercio) + '</b>' : '') + '</p>' +
     (solo ? '<label>Tu nombre para este comercio</label><input id="rg-alias" value="' + escHtml(apodoDe(r.comercio)) + '" placeholder="ej: Bencina del auto" maxlength="40" autocomplete="off">' +
       '<p style="margin-top:6px;font-size:11px">Se aplica a las ' + iguales + (iguales === 1 ? ' compra' : ' compras') + ' de este comercio. El nombre original se conserva para compararlo con la cartola.</p>' : '') +
+    (solo ? '<label>Categoría</label><select id="rg-cat">' + catsLista().map(x => '<option value="' + x.id + '"' + (regCat(r) === x.id ? ' selected' : '') + '>' + x.e + ' ' + escHtml(x.n) + '</option>').join('') + '</select>' +
+      '<label>Aplicar la categoría a</label><select id="rg-ambito"><option value="todas">Todas las compras de este comercio</option><option value="una"' + (r.cat ? ' selected' : '') + '>Solo esta compra</option></select>' : '') +
     '<label>Nota solo para esta compra (opcional)</label><input id="rg-nota" value="' + escHtml(r.nota || '') + '" placeholder="ej: viaje a Chillán" maxlength="80">' +
     '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="regGuardar()">Guardar</button><button class="an-btn" style="margin:0" onclick="regRender()">Cancelar</button></div>');
 }
@@ -4061,9 +4159,24 @@ function regGuardar() {
     if(v) apodoGuardar(r.comercio, v);
     else if(comercios[k]) { comercios[k].alias = ''; if(!comercios[k].cat || comercios[k].cat === catSugerida(r.comercio)) delete comercios[k]; }
   }
+  const ct = $('rg-cat');
+  if(ct && r.comercio) {
+    const k = comKey(r.comercio), prev = comercios[k] || {}, sug = catSugerida(r.comercio), cat = ct.value;
+    if($('rg-ambito').value === 'una') { if(cat !== (prev.cat || sug)) r.cat = cat; else delete r.cat; }
+    else { delete r.cat; if(cat !== sug || prev.alias) comercios[k] = { alias: prev.alias || '', cat }; else delete comercios[k]; }
+  }
   const nota = $('rg-nota').value.trim();
   if(nota) r.nota = nota; else delete r.nota;
   save(); regRender();
+}
+function regCat(r) {
+  if(r.cat && catsLista().some(x => x.id === r.cat)) return r.cat;
+  const c = comercios[comKey(r.comercio)];
+  return (c && c.cat && catsLista().some(x => x.id === c.cat)) ? c.cat : catSugerida(r.comercio);
+}
+function regCorregir(id, monto) {
+  const r = registro.find(x => x.id === id); if(!r) return;
+  r.monto = monto; save(); regRender();
 }
 // Una compra que está en la cartola y no la habías registrado: se agrega solo al historial (el Gastado ya lo ajusta la cartola)
 function regDesdeCartola(id) {
@@ -4819,6 +4932,11 @@ const CAT_COLORS = ['#00c8b4', '#00e5ff', '#6c8cff', '#a779ff', '#ff7ac6', '#ff5
 
 let comercios = {};     // clave del banco → { alias, cat }
 let notasMov = {};      // id del movimiento → nota
+let subsNo = [];      // comercios que NO son suscripción (los marqué yo)
+let subsMan = [];     // suscripciones agregadas a mano {id,n,m,card}
+let intOculto = {};   // avisos de intereses ocultos: 'card|vencimiento' → true
+let intOff = false;   // no mostrar más el aviso de intereses
+let catMov = {};        // id del movimiento → categoría elegida solo para esa compra
 let categorias = null;  // lista editable [{id, n, e}]
 const anS = { tab: 'resumen', card: 'all', mes: 'all', cat: 'all', q: '' };
 
@@ -4838,6 +4956,7 @@ function catSugerida(desc) {
 function anAlias(m) { const c = comercios[comKey(m.d)]; return (c && c.alias) || cAlias(comKey(m.d)); }
 function anCat(m) {
   if(m.t === 'cargo') return 'banco';
+  if(m.id && catMov[m.id] && catsLista().some(x => x.id === catMov[m.id])) return catMov[m.id];
   const c = comercios[comKey(m.d)];
   if(c && c.cat && catsLista().some(x => x.id === c.cat)) return c.cat;
   return catSugerida(m.d);
@@ -4884,16 +5003,17 @@ function anFiltros(conCat) {
 }
 
 function anRender() {
-  const tabs = [['resumen', '📊 Resumen'], ['movs', '🧾 Movimientos'], ['costos', '🏦 Costos del banco'], ['consejos', '💡 Consejos'], ['glosario', '📖 Glosario']];
+  const tabs = [['resumen', '📊 Resumen'], ['movs', '🧾 Movimientos'], ['costos', '🏦 Costos del banco'], ['subs', '🔁 Suscripciones'], ['consejos', '💡 Consejos'], ['glosario', '📖 Glosario']];
   let h = '<div class="an-top"><button class="an-back" onclick="anCerrar()">← Volver</button><div class="an-title">Análisis de tus tarjetas</div></div>' +
     '<div class="an-tabs">' + tabs.map(t => '<button class="an-tab' + (anS.tab === t[0] ? ' on' : '') + '" onclick="anTab(\'' + t[0] + '\')">' + t[1] + '</button>').join('') + '</div>';
   const hayDatos = anMovs().length > 0;
-  if(!hayDatos && anS.tab !== 'glosario' && anS.tab !== 'consejos') {
+  if(!hayDatos && anS.tab !== 'glosario' && anS.tab !== 'consejos' && anS.tab !== 'subs') {
     h += '<div class="an-empty">Todavía no hay cartolas guardadas.<br>Sube el PDF de tu cartola (botón “📄 Subir cartola” dentro de cada tarjeta) y aquí aparecerá todo el análisis.<br>Puedes subir varias a la vez: las anteriores quedan en el historial sin tocar tus cuotas.</div>';
   } else if(anS.tab === 'resumen') h += anResumen();
   else if(anS.tab === 'movs') h += anMovsHtml();
   else if(anS.tab === 'costos') h += anCostos();
   else if(anS.tab === 'consejos') h += anConsejos();
+  else if(anS.tab === 'subs') h += anSubs();
   else h += anGlosario();
   $('an-page').innerHTML = h;
 }
@@ -4922,7 +5042,7 @@ function anResumen() {
   if(!tot) h += '<div class="an-empty">Sin gastos en este filtro.</div>';
   else {
     let off = 0, arcs = '';
-    cats.forEach(k => { const p = porCat[k] / tot * 100; arcs += '<circle r="15.9155" cx="18" cy="18" fill="none" stroke="' + catColor(k) + '" stroke-width="5.5" stroke-dasharray="' + p.toFixed(2) + ' ' + (100 - p).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '"/>'; off += p; });
+    cats.forEach(k => { const p = porCat[k] / tot * 100; arcs += '<circle r="14.2" cx="18" cy="18" fill="none" pathLength="100" stroke="' + catColor(k) + '" stroke-width="5.5" stroke-dasharray="' + p.toFixed(2) + ' ' + (100 - p).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '"/>'; off += p; });
     h += '<div class="an-donut"><svg viewBox="0 0 36 36" role="img" aria-label="Gasto por categoría">' + arcs + '</svg><div class="an-leg">' +
       cats.slice(0, 9).map(k => '<div onclick="anS.cat=\'' + k + '\';anTab(\'movs\')"><i style="background:' + catColor(k) + '"></i><span>' + catInfo(k).e + ' ' + escHtml(catInfo(k).n) + '</span><em>' + Math.round(porCat[k] / tot * 100) + '%</em></div>').join('') +
       '</div></div>' +
@@ -5029,6 +5149,7 @@ function movEditar(id) {
     '<datalist id="mv-alias-list">' + aliases.map(a => '<option value="' + escHtml(a) + '">').join('') + '</datalist>' +
     '<p style="margin-top:6px;font-size:11px">Se aplica a las ' + iguales + (iguales === 1 ? ' compra' : ' compras') + ' de este comercio, de hoy y de cartolas futuras. Si escribes un nombre que ya usaste (por ejemplo “Bencina”), se juntan bajo ese nombre.</p>' +
     '<label>Categoría</label><select id="mv-cat">' + catsLista().map(x => '<option value="' + x.id + '"' + (anCat(m) === x.id ? ' selected' : '') + '>' + x.e + ' ' + escHtml(x.n) + '</option>').join('') + '</select>' +
+    '<label>Aplicar la categoría a</label><select id="mv-ambito"><option value="todas">Todas las compras de este comercio</option><option value="una"' + (catMov[id] ? ' selected' : '') + '>Solo esta compra</option></select>' +
     '<label>Nota solo para esta compra (opcional)</label><input id="mv-nota" value="' + escHtml(notasMov[id] || '') + '" placeholder="ej: regalo para mi mamá" maxlength="80">' +
     '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="movGuardar()">Guardar</button><button class="an-btn" style="margin:0" onclick="sheetCerrar()">Cancelar</button></div>');
 }
@@ -5036,7 +5157,10 @@ function movGuardar() {
   const m = anMovs().find(x => x.id === movSel); if(!m) return;
   const k = comKey(m.d), alias = $('mv-alias').value.trim(), cat = $('mv-cat').value, nota = $('mv-nota').value.trim();
   const sug = m.t === 'cargo' ? 'banco' : catSugerida(m.d);
-  if(!alias && cat === sug) delete comercios[k]; else comercios[k] = { alias, cat };
+  const una = $('mv-ambito').value === 'una';
+  const catCom = una ? ((comercios[k] && comercios[k].cat) || sug) : cat;   // la categoría del comercio no cambia si es solo para esta compra
+  if(una) { if(cat !== catCom) catMov[movSel] = cat; else delete catMov[movSel]; } else delete catMov[movSel];
+  if(!alias && catCom === sug) delete comercios[k]; else comercios[k] = { alias, cat: catCom };
   if(alias) {   // ofrecer el mismo nombre a comercios parecidos (misma primera palabra) que aún no tienen nombre propio
     const w = k.split(/[\s*]+/)[0];
     const otros = [...new Set(anMovs().map(x => comKey(x.d)))].filter(x => x !== k && w.length >= 4 && x.split(/[\s*]+/)[0] === w && !(comercios[x] && comercios[x].alias));
@@ -5133,9 +5257,117 @@ function anConsejos() {
   const tn = anUlt('tenpo');
   if(tn && tn.aPagar === 0) tips.push({ c: '', t: 'Tenpo: pagas antes del cierre', x: 'Tu última cartola de la Tenpo quedó en $0 a pagar. Pagar durante el mes evita que corra cualquier interés. Mantén esa costumbre.' });
   let h = tips.length ? tips.map(t => '<div class="an-tip ' + t.c + '"><b>' + t.t + '</b>' + t.x + '</div>').join('') : '<div class="an-empty">Sube tus cartolas para recibir consejos con tus propios números.</div>';
+  h += '<div class="an-card"><label class="cart-quitar"><input type="checkbox"' + (intOff ? '' : ' checked') + ' onchange="intApagar(!this.checked)"> <span>Mostrar en la pantalla principal el aviso de intereses evitables (solo en los últimos 7 días antes del vencimiento)</span></label></div>';
   h += '<div class="an-card"><div class="an-h">Simuladores</div><button class="an-btn" onclick="simCuotas()">🧮 ¿Cuánto cuesta comprar en cuotas?</button><button class="an-btn" onclick="simMinimo()">🧮 ¿Qué pasa si pago solo el mínimo?</button></div>';
   return h;
 }
+
+/* ── Suscripciones ── */
+function subsDetectar() {
+  const ms = anMovs().filter(m => m.t === 'compra' && m.v > 0);
+  const g = {};
+  ms.forEach(m => { const k = comKey(m.d); if(k) (g[k] = g[k] || []).push(m); });
+  const out = [];
+  Object.keys(g).forEach(k => {
+    if(subsNo.includes(k)) return;
+    const arr = g[k].slice().sort((a, b) => (a.f || '') < (b.f || '') ? -1 : 1);
+    const porCart = {};
+    arr.forEach(m => { const c = m.card + '|' + m.cart; porCart[c] = (porCart[c] || 0) + 1; });
+    const carts = Object.keys(porCart);
+    if(carts.length < 2) return;
+    if(carts.some(c => porCart[c] > 2)) return;
+    const vs = arr.map(m => m.v), mx = Math.max(...vs), mn = Math.min(...vs);
+    if(mn <= 0 || mx / mn > 1.1) return;
+    const u = arr[arr.length - 1];
+    out.push({ k, n: anAlias(u), m: u.v, card: u.card, desde: arr[0].f, veces: carts.length, ult: u.f, auto: true });
+  });
+  return out;
+}
+function subsLista() {
+  const det = subsDetectar();
+  const keys = new Set(det.map(x => x.k));
+  const man = subsMan.filter(x => !keys.has(comKey(x.n))).map(x => ({ k: x.id, id: x.id, n: x.n, m: x.m, card: x.card, desde: '', veces: 0, ult: '', auto: false }));
+  return det.concat(man).sort((a, b) => b.m - a.m);
+}
+function anSubs() {
+  const l = subsLista();
+  const mes = l.reduce((s, x) => s + x.m, 0);
+  let h = '<div class="an-card"><div class="an-h">Tus suscripciones</div>' +
+    '<div style="font-size:12.5px;line-height:1.55;opacity:.8">La app las detecta sola: cobros del mismo comercio, con un monto parecido, que se repiten en cartolas distintas. Si alguna no es una suscripción, tócale “No es suscripción”.</div></div>';
+  if(l.length) {
+    h += '<div class="an-card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><div style="font-size:11px;opacity:.7">Al mes</div><div style="font-size:22px;font-weight:700;color:#00c8b4">' + anM(mes) + '</div></div>' +
+      '<div style="text-align:right"><div style="font-size:11px;opacity:.7">Al año</div><div style="font-size:22px;font-weight:700">' + anM(mes * 12) + '</div></div></div></div>';
+    h += l.map(x => '<div class="an-card"><div style="display:flex;justify-content:space-between;gap:10px"><b>' + escHtml(x.n) + '</b><b>' + anM(x.m) + '<small style="opacity:.6;font-weight:400"> /mes</small></b></div>' +
+      '<div style="font-size:12px;opacity:.75;margin:4px 0 8px">' + (cardNom[x.card] || x.card) + (x.auto ? ' · desde ' + cFmt(x.desde) + ' · visto en ' + x.veces + ' cartolas · último cobro ' + cFmt(x.ult) : ' · agregada a mano') + '</div>' +
+      (x.auto ? '<button class="an-btn" onclick="subsMarcarNo(\'' + x.k.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + '\')">No es suscripción</button>' : '<button class="an-btn" onclick="subsQuitar(\'' + x.id + '\')">Quitar</button>') + '</div>').join('');
+  } else h += '<div class="an-empty">Todavía no detecto suscripciones. Aparecen cuando un mismo comercio te cobra un monto parecido en dos cartolas distintas.</div>';
+  h += '<div class="an-card"><div class="an-h">Agregar una a mano</div>' +
+    '<input id="sb-n" placeholder="Nombre (ej. Netflix)" style="width:100%;margin-bottom:8px">' +
+    '<input id="sb-m" inputmode="numeric" placeholder="Monto mensual $0" oninput="fmtDebtInput(this)" style="width:100%;margin-bottom:8px">' +
+    '<select id="sb-c" style="width:100%;margin-bottom:8px"><option value="black">Black</option><option value="tenpo">Tenpo</option><option value="intl">Black INTL</option></select>' +
+    '<button class="an-btn" onclick="subsAgregar()">＋ Agregar</button></div>';
+  const no = subsNo;
+  if(no.length) h += '<div class="an-card"><div class="an-h">Marcadas como “no es suscripción”</div>' + no.map(k => '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:3px 0"><span>' + escHtml(cAlias(k)) + '</span><a href="#" onclick="subsSi(\'' + k.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + '\');return false" style="color:#00c8b4">Volver a considerar</a></div>').join('') + '</div>';
+  return h;
+}
+function subsMarcarNo(k) { if(!subsNo.includes(k)) subsNo.push(k); save(); anRender(); }
+function subsSi(k) { subsNo = subsNo.filter(x => x !== k); save(); anRender(); }
+function subsAgregar() {
+  const n = ($('sb-n').value || '').trim(), m = parseDebtAmt($('sb-m').value);
+  if(!n || !(m > 0)) { $('sb-n').focus(); return; }
+  subsMan.push({ id: 'sm' + Date.now().toString(36), n, m, card: $('sb-c').value });
+  save(); anRender();
+}
+function subsQuitar(id) { subsMan = subsMan.filter(x => x.id !== id); save(); anRender(); }
+
+/* ── Aviso de intereses evitables (últimos 7 días antes del vencimiento) ── */
+function intHoy() { return regFecha(Date.now()).f; }
+function intDias(a, b) { return Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000); }
+function intSumar(iso, d) { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); }
+function intInfo(card) {
+  const h = anUlt(card); if(!h) return null;
+  const hoy = intHoy();
+  let due = '', monto = 0, minimo = 0, est = false;
+  if(h.vence && h.vence >= hoy && !h.pagada) { due = h.vence; monto = h.aPagar || 0; minimo = h.minimo || 0; }
+  else if(h.fechaEstado && h.vence) {
+    const gap = Math.max(1, intDias(h.fechaEstado, h.vence));
+    let corte = h.proxHasta || intSumar(h.fechaEstado, 30);
+    let guard = 0;
+    while(intSumar(corte, gap) < hoy && guard++ < 24) { const x = new Date(corte + 'T12:00:00'); x.setMonth(x.getMonth() + 1); corte = x.toISOString().slice(0, 10); }
+    due = intSumar(corte, gap); est = true;
+    monto = factDetalle(card).total;
+  } else return null;
+  const dias = intDias(hoy, due);
+  if(dias < 0 || dias > 7 || !(monto > 0)) return null;
+  return { card, due, dias, monto, minimo, est, tasa: h.tasa || 0 };
+}
+function intPagado(card) {
+  const hs = histLista(card).slice(-3);
+  let t = 0;
+  hs.forEach(h => (h.movs || []).forEach(m => { if(m.t === 'cargo' && m.k === 'interes') t += m.v; t += anInteresCuota(m); }));
+  return t;
+}
+function intRender() {
+  const el = $('int-avisos'); if(!el) return;
+  if(intOff || !dataLoaded) { el.innerHTML = ''; return; }
+  let h = '';
+  ['black', 'tenpo'].forEach(card => {
+    const x = intInfo(card);
+    if(!x || intOculto[card + '|' + x.due]) return;
+    const cuando = x.dias === 0 ? 'hoy' : x.dias === 1 ? 'mañana' : 'en ' + x.dias + ' días';
+    let t = '<b>' + cardNom[card] + ' vence ' + cuando + ' (' + cFmt(x.due).slice(0, 5) + ')</b><br>Paga <b>' + anM(x.monto) + '</b> antes del ' + cFmt(x.due).slice(0, 5) + (x.est ? ' (estimado)' : '') + ' y no pagas intereses.';
+    if(!x.est && x.minimo > 0 && x.monto > x.minimo && x.tasa > 0) {
+      const inte = (x.monto - x.minimo) * x.tasa / 100;
+      t += '<br><small>Si pagas solo el mínimo (' + anM(x.minimo) + ') te cobrarían cerca de ' + anM(inte) + ' de interés el mes siguiente.</small>';
+    }
+    const pg = intPagado(card);
+    if(pg > 0) t += '<br><small>En tus últimas cartolas pagaste ' + anM(pg) + ' en intereses.</small>';
+    h += '<div class="int-aviso">' + t + '<div class="int-bt"><button onclick="intOcultar(\'' + card + '\',\'' + x.due + '\')">Ocultar</button><button onclick="intApagar(true)">No mostrar más</button></div></div>';
+  });
+  el.innerHTML = h;
+}
+function intOcultar(card, due) { intOculto[card + '|' + due] = true; save(); intRender(); }
+function intApagar(v) { intOff = !!v; save(); intRender(); if($('an-overlay').classList.contains('open') && anS.tab === 'consejos') anRender(); }
 
 /* ── Simuladores ── */
 function simCuotas() {
@@ -5233,8 +5465,14 @@ window.onload=async()=>{
     if(s.mesFact) mesFact = Object.assign({ black:'', tenpo:'', intl:'' }, s.mesFact);
     if(s.historial && typeof s.historial === 'object') historial = s.historial;
     if(Array.isArray(s.registro)) registro = s.registro;
+    if(typeof s.regInicio === 'string') regInicio = s.regInicio;
     if(s.comercios && typeof s.comercios === 'object') comercios = s.comercios;
     if(s.notasMov && typeof s.notasMov === 'object') notasMov = s.notasMov;
+    if(s.catMov && typeof s.catMov === 'object') catMov = s.catMov;
+    if(Array.isArray(s.subsNo)) subsNo = s.subsNo;
+    if(Array.isArray(s.subsMan)) subsMan = s.subsMan;
+    if(s.intOculto && typeof s.intOculto === 'object') intOculto = s.intOculto;
+    intOff = !!s.intOff;
     if(Array.isArray(s.categorias) && s.categorias.length) categorias = s.categorias;
     if(s.cupos && typeof s.cupos === 'object') ['black','tenpo'].forEach(k => { if(s.cupos[k] > 0) CUPO[k] = s.cupos[k]; });
     if(s.cupoFecha && typeof s.cupoFecha === 'object') cupoFecha = Object.assign(cupoFecha, s.cupoFecha);
@@ -5301,6 +5539,8 @@ window.onload=async()=>{
 
   // ✅ Ahora sí se puede guardar
   dataLoaded = true;
+  try { regBadge(); } catch(e) {}
+  try { intRender(); } catch(e) {}
   if(needsUpload) save(); // el teléfono tenía datos más nuevos (o Drive estaba vacío): subirlos
   pendInit(); // ahora sí: revisa si llegaron compras nuevas desde el Atajo
 
