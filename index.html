@@ -3688,6 +3688,17 @@ function pendFechaISO(t) {
 }
 const pendRow = id => Array.from(document.querySelectorAll('.pend-item')).find(e => e.dataset.id === id);
 
+// Avisa si una compra parece repetida (por ejemplo, la misma compra leída desde dos correos distintos)
+function pendRepetida(it, card) {
+  if(it.tipo === 'pago') return '';
+  const m = pendMonto(it.monto, card === 'intl'), ven = 36 * 3600000;
+  const igual = (c, mo, t) => c === card && Math.abs(mo - m) < 0.5 && Math.abs(t - (it.t || 0)) < ven;
+  const o = pendList.find(x => x.id !== it.id && x.tipo !== 'pago' && igual(pendAdivinar(x), pendMonto(x.monto, pendAdivinar(x) === 'intl'), x.t || 0));
+  if(o) return 'hay otro aviso igual' + (o.comercio ? ' (' + o.comercio + ')' : '') + ' en esta lista';
+  const r = registro.find(x => x.tipo === 'compra' && igual(x.card, x.monto, new Date(x.f + 'T' + x.h).getTime()));
+  if(r) return 'ya registraste una compra igual' + (r.comercio ? ' (' + r.comercio + ')' : '');
+  return '';
+}
 function pendRender() {
   const n = pendList.length;
   const b = $('pend-banner');
@@ -3721,6 +3732,7 @@ function pendRender() {
         </select>
       </div>
       <div class="pend-raw">Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
+      ${pendRepetida(it, card) ? '<div class="pend-raw" style="color:#f5b301">⚠ Puede estar repetida: ' + escHtml(pendRepetida(it, card)) + '. Si es la misma compra, descártala.</div>' : ''}
       ${pago ? '<div class="pend-raw">¿Qué fue este pago? <b>Abono</b>: baja el Gastado y nada más. <b>Pago de facturación</b>: paga el mes, avanza las cuotas y pasa al mes siguiente.</div>' : ''}
       <div class="pend-actions${pago ? ' pago' : ''}">
         ${pago ? `<button class="pend-ok" onclick="pendPago('${escHtml(it.id)}','abono')">Es un abono</button><button class="pend-fact" onclick="pendPago('${escHtml(it.id)}','fact')">Pago de facturación</button>`
