@@ -1281,6 +1281,11 @@
   .pend-actions .pend-ok { background: rgba(0,229,255,.12); border-color: rgba(0,229,255,.35); color: var(--cyan); }
   .pend-actions .pend-cuotas { background: rgba(0,200,180,.10); border-color: rgba(0,200,180,.30); color: #00c8b4; }
   .pend-actions .pend-no { color: var(--muted); padding: 11px 14px; }
+  .pend-actions.pago { grid-template-columns: 1fr 1fr auto; }
+  .pend-actions .pend-fact { background: rgba(0,200,180,.10); border-color: rgba(0,200,180,.30); color: #00c8b4; }
+  .reg-row { display:grid; grid-template-columns:auto 1fr auto auto; gap:8px; align-items:center; padding:9px 0; border-bottom:1px solid var(--border); }
+  .reg-row small { display:block; color:var(--muted2); font-size:11px; }
+  .reg-x { background:none; border:0; color:var(--muted); cursor:pointer; font-size:14px; padding:4px 6px; }
 
   /* Cartola del banco */
   /* ═════════ ANÁLISIS ═════════ */
@@ -1967,6 +1972,10 @@
 
   <!-- ══ ANÁLISIS ══ -->
   <div class="section-label fadein" style="animation-delay:.3s">// análisis e historial</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+    <button class="an-open-btn" style="padding:14px;font-size:14px" onclick="compraManual()"><span>＋ Agregar compra<small>si el correo no la leyó</small></span></button>
+    <button class="an-open-btn" style="padding:14px;font-size:14px" onclick="regAbrir()"><span>🧾 Compras del mes<small>desde la facturación</small></span></button>
+  </div>
   <div style="margin-bottom:28px"><button class="an-open-btn" onclick="anAbrir()"><span>📊 Análisis de tus tarjetas<small>Gastos por categoría · cobros del banco · consejos · glosario</small></span><span>›</span></button></div>
 
   <!-- ══ NOTAS (botón flotante) ══ -->
@@ -2791,7 +2800,7 @@ function saveInst() {
   instEditId = null;
   const pendDeEsta = pendCuotas;   // compra del Atajo que se está pasando a cuotas (si la hay)
   closeInstModal();
-  if(pendDeEsta) pendFinalizarCuotas(pendDeEsta, instTargetCard, total);
+  if(pendDeEsta) pendFinalizarCuotas(pendDeEsta, instTargetCard, total, cuotas);
   renderInst(instTargetCard);
   const body = $('inst-body-'+instTargetCard);
   if(body.style.display==='none') toggleInst(instTargetCard);
@@ -3479,6 +3488,7 @@ function getFullState() {
     mesFact: mesFact,
     cartolas: cartolas,
     historial: historial,
+    registro: registro.slice(-2000),
     comercios: comercios,
     notasMov: notasMov,
     categorias: categorias,
@@ -3710,10 +3720,11 @@ function pendRender() {
           <option value="intl"${sel('intl')}>Black INTL (USD)</option>
         </select>
       </div>
-      <div class="pend-raw">${pago ? 'Al aprobar, baja el "Gastado" de la tarjeta (no toca tu Guardado) · ' : ''}Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
-      <div class="pend-actions">
-        <button class="pend-ok" onclick="pendAprobar('${escHtml(it.id)}')">✓ Aprobar</button>
-        ${pago ? '' : `<button class="pend-cuotas" onclick="pendACuotas('${escHtml(it.id)}')">En cuotas</button>`}
+      <div class="pend-raw">Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
+      ${pago ? '<div class="pend-raw">¿Qué fue este pago? <b>Abono</b>: baja el Gastado y nada más. <b>Pago de facturación</b>: paga el mes, avanza las cuotas y pasa al mes siguiente.</div>' : ''}
+      <div class="pend-actions${pago ? ' pago' : ''}">
+        ${pago ? `<button class="pend-ok" onclick="pendPago('${escHtml(it.id)}','abono')">Es un abono</button><button class="pend-fact" onclick="pendPago('${escHtml(it.id)}','fact')">Pago de facturación</button>`
+               : `<button class="pend-ok" onclick="pendAprobar('${escHtml(it.id)}')">✓ Aprobar</button><button class="pend-cuotas" onclick="pendACuotas('${escHtml(it.id)}')">En cuotas</button>`}
         <button class="pend-no" onclick="pendDescartar('${escHtml(it.id)}')" title="Descartar">✕</button>
       </div>
     </div>`;
@@ -3783,9 +3794,31 @@ async function pendResolver(ids) {
 function pendAprobar(id) {
   const d = pendLeer(id); if(!d) return;
   pendMarcar(id);
-  if(d.it.tipo === 'pago') pendRestar(d.card, d.monto); else pendSumar(d.card, d.monto);
+  if(d.it.tipo === 'pago') { pendRestar(d.card, d.monto); regAgregar({ tipo: 'abono', card: d.card, monto: d.monto, comercio: 'Pago a la tarjeta', t: d.it.t, src: 'correo' }); }
+  else { pendSumar(d.card, d.monto); regAgregar({ tipo: 'compra', card: d.card, monto: d.monto, comercio: d.it.comercio, t: d.it.t, cuotas: 1, src: 'correo' }); }
   pendResolver([id]);
   pendRender();
+}
+// Pago que llegó por correo: se elige si es un abono o el pago de la facturación
+function pendPago(id, modo) {
+  const d = pendLeer(id); if(!d) return;
+  const card = d.card;
+  if(modo === 'fact' && card !== 'intl') {
+    const nom = { black: 'Black', tenpo: 'Tenpo' }[card];
+    const f = factDetalle(card).total;
+    if(!confirm('Pago de facturación de la ' + nom + ' (' + mesNombre(getMes(card)) + ')\nPagas ' + clp(d.monto) + ' de una facturación de ' + clp(Math.round(f)) + '.\nSe avanzan las cuotas y la tarjeta pasa al mes siguiente. Si te equivocas, puedes deshacerlo.')) return;
+    pendMarcar(id);
+    payCard = card;
+    pagarFact(d.monto);
+    regAgregar({ tipo: 'pago', card, monto: d.monto, comercio: 'Pago de facturación', t: d.it.t, src: 'correo' });
+  } else {
+    pendMarcar(id);
+    pendRestar(card, d.monto);
+    regAgregar({ tipo: 'abono', card, monto: d.monto, comercio: 'Abono a la tarjeta', t: d.it.t, src: 'correo' });
+  }
+  pendResolver([id]);
+  pendRender();
+  save();
 }
 function pendDescartar(id) {
   pendMarcar(id);
@@ -3795,10 +3828,10 @@ function pendDescartar(id) {
 }
 function pendACuotas(id) {
   const d = pendLeer(id); if(!d || d.it.tipo === 'pago') return;
-  pendCuotas = { id: id };
+  pendCuotas = { id: id, it: d.it };
   pendCerrar();
   openAddInst(d.card);
-  pendCuotas = { id: id };   // openAddInst no lo borra, pero lo dejamos explícito
+  pendCuotas = { id: id, it: d.it };   // openAddInst no lo borra, pero lo dejamos explícito
   $('im-name').value  = d.it.comercio || '';
   $('im-total').value = clp(d.card === 'intl' ? Math.round(d.monto * getTC()) : d.monto);
   $('im-fecha').value = pendFechaISO(d.it.t);
@@ -3807,12 +3840,13 @@ function pendACuotas(id) {
   setTimeout(() => $('im-cuotas').focus(), 350);
 }
 // Se llama cuando se guardó la compra en cuotas: recién ahí se suma al Gastado
-function pendFinalizarCuotas(pend, card, totalCLP) {
+function pendFinalizarCuotas(pend, card, totalCLP, nCuotas) {
   const monto = card === 'intl' ? Math.round(totalCLP / getTC() * 100) / 100 : totalCLP;
-  pendMarcar(pend.id);
+  const it = pend.it || (pendList.find(x => x.id === pend.id)) || {};
+  if(!pend.manual) pendMarcar(pend.id);
   pendSumar(card, monto);
-  pendResolver([pend.id]);
-  pendRender();
+  regAgregar({ tipo: 'compra', card, monto, comercio: it.comercio || '', t: it.t, cuotas: nCuotas || 1, src: pend.manual ? 'manual' : 'correo' });
+  if(!pend.manual) { pendResolver([pend.id]); pendRender(); }
 }
 
 function pendAbrir() {
@@ -3846,6 +3880,134 @@ function pendInit() {
   pendFetch();
   document.addEventListener('visibilitychange', () => { if(!document.hidden) pendFetch(); });
   setInterval(() => { if(!document.hidden) pendFetch(); }, 60000);
+}
+
+
+/* ═════════ REGISTRO DE COMPRAS (historial desde la fecha de facturación) ═════════ */
+let registro = [];   // {id, f:'YYYY-MM-DD', h:'HH:MM', card, tipo:'compra'|'abono'|'pago', comercio, monto, cuotas, src}
+const regNom = { black: 'Black', tenpo: 'Tenpo', intl: 'Black INTL' };
+function regFecha(t) {
+  const d = new Date(t || Date.now());
+  const p = n => String(n).padStart(2, '0');
+  return { f: d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()), h: p(d.getHours()) + ':' + p(d.getMinutes()) };
+}
+function regAgregar(x) {
+  const fh = regFecha(x.t);
+  registro.push({ id: 'r' + Date.now() + Math.floor(Math.random() * 1000), f: x.f || fh.f, h: x.h || fh.h, card: x.card,
+    tipo: x.tipo, comercio: String(x.comercio || '').slice(0, 80), monto: x.monto, cuotas: x.cuotas || 1, src: x.src || 'manual' });
+  if(registro.length > 2000) registro = registro.slice(-2000);
+  save();
+}
+// Período de facturación al que pertenece una fecha: con día de corte, la compra se factura en el corte siguiente
+function regPeriodo(card, f) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f || ''); if(!m) return '';
+  const corte = getCortes()[card] || 0, key = m[1] + '-' + m[2];
+  if(!corte) return key;
+  const dim = new Date(+m[1], +m[2], 0).getDate();
+  return +m[3] > Math.min(corte, dim) ? mesAdd(key, 1) : key;
+}
+function regDesde(card, per) {   // primer día del período (el día siguiente al corte anterior)
+  const corte = getCortes()[card] || 0; if(!corte) return per + '-01';
+  const ant = mesAdd(per, -1), dim = new Date(+ant.slice(0, 4), +ant.slice(5), 0).getDate();
+  const d = Math.min(corte, dim) + 1;
+  return d > dim ? mesAdd(ant, 1) + '-01' : ant + '-' + String(d).padStart(2, '0');
+}
+
+let regSel = { card: 'black', per: '' };
+function regAbrir() {
+  regSel = { card: 'black', per: '' };
+  regRender();
+}
+function regRender() {
+  const hoyF = regFecha(Date.now()).f;
+  const cards = [regSel.card], base = regSel.card;
+  const actual = regPeriodo(base, hoyF);
+  const pers = new Set([actual]);
+  registro.forEach(r => { if(cards.includes(r.card)) pers.add(regPeriodo(base, r.f)); });
+  const lista = [...pers].sort().reverse();
+  const per = regSel.per && pers.has(regSel.per) ? regSel.per : actual;
+  regSel.per = per;
+  const filas = registro.filter(r => cards.includes(r.card) && regPeriodo(r.card, r.f) === per)
+    .sort((a, b) => (b.f + b.h).localeCompare(a.f + a.h));
+  const sumC = filas.filter(r => r.tipo === 'compra').reduce((s, r) => s + (r.card === 'intl' ? r.monto * getTC() : r.monto), 0);
+  const sumP = filas.filter(r => r.tipo !== 'compra').reduce((s, r) => s + (r.card === 'intl' ? r.monto * getTC() : r.monto), 0);
+  const fm = r => r.card === 'intl' ? 'USD ' + Number(r.monto).toFixed(2) : clp(Math.round(r.monto));
+  const fd = r => { const p = r.f.split('-'); return p[2] + '/' + p[1] + ' ' + r.h; };
+  const ico = { compra: '🛍', abono: '↩', pago: '✓' }, etq = { compra: '', abono: 'Abono', pago: 'Pago de facturación' };
+  const desde = regDesde(base, per), dd = desde.split('-');
+  let h = '<h3>🧾 Compras del mes</h3>' +
+    '<p>Lo que has aprobado o agregado, ordenado por período de facturación' + (getCortes()[base] ? ' (corte día ' + getCortes()[base] + ')' : ' (por mes calendario; define el día de corte en la tarjeta para ajustarlo)') + '.</p>' +
+    '<label>Tarjeta</label><select onchange="regSel.card=this.value;regSel.per=\'\';regRender()">' +
+      ['black', 'tenpo', 'intl'].map(c => '<option value="' + c + '"' + (regSel.card === c ? ' selected' : '') + '>' + regNom[c] + '</option>').join('') + '</select>' +
+    '<label>Facturación de</label><select onchange="regSel.per=this.value;regRender()">' +
+      lista.map(k => '<option value="' + k + '"' + (k === per ? ' selected' : '') + '>' + mesNombre(k) + (k === actual ? ' (en curso)' : '') + '</option>').join('') + '</select>' +
+    '<p style="margin-top:8px;font-size:11px">Desde el ' + dd[2] + '/' + dd[1] + '/' + dd[0] + '</p>' +
+    '<div class="ej">Compras <b>' + clp(Math.round(sumC)) + '</b>' + (sumP > 0 ? ' · Abonos y pagos <b>' + clp(Math.round(sumP)) + '</b>' : '') + ' · ' + filas.length + (filas.length === 1 ? ' movimiento' : ' movimientos') + '</div>';
+  if(!filas.length) h += '<p>Todavía no hay movimientos en este período. Aparecen cuando apruebas un aviso o agregas una compra.</p>';
+  filas.forEach(r => {
+    h += '<div class="reg-row"><span>' + ico[r.tipo] + '</span><span>' + escHtml(r.comercio || (r.tipo === 'compra' ? 'Compra' : etq[r.tipo])) +
+      '<small>' + fd(r) + ' · ' + regNom[r.card] + (r.cuotas > 1 ? ' · ' + r.cuotas + ' cuotas' : '') + (r.tipo === 'abono' && /^Abono/.test(r.comercio) ? '' : (etq[r.tipo] && r.comercio !== etq[r.tipo] ? ' · ' + etq[r.tipo] : '')) + (r.src === 'manual' ? ' · a mano' : '') + '</small></span>' +
+      '<b style="' + (r.tipo !== 'compra' ? 'color:var(--green)' : '') + '">' + (r.tipo !== 'compra' ? '−' : '') + fm(r) + '</b>' +
+      '<button class="reg-x" title="Quitar del historial (no cambia el Gastado)" onclick="regQuitar(\'' + r.id + '\')">✕</button></div>';
+  });
+  h += '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="sheetCerrar()">Cerrar</button></div>';
+  sheetAbrir(h);
+}
+function regQuitar(id) {
+  if(!confirm('¿Quitar este movimiento del historial?\nSolo se borra de la lista; el Gastado de la tarjeta no cambia.')) return;
+  registro = registro.filter(r => r.id !== id);
+  save(); regRender();
+}
+
+/* ── Agregar una compra (o abono) a mano ── */
+function compraManual() {
+  const fh = regFecha(Date.now());
+  sheetAbrir('<h3>＋ Agregar compra</h3><p>Para lo que el correo no leyó. Se suma al Gastado de la tarjeta y queda en el historial.</p>' +
+    '<label>Qué es</label><select id="cm-tipo" onchange="cmTipo()"><option value="compra">Compra</option><option value="abono">Abono a la tarjeta</option></select>' +
+    '<label>Tarjeta</label><select id="cm-card"><option value="black">Black CLP (termina en 7853)</option><option value="tenpo">Tenpo (termina en 1409)</option><option value="intl">Black INTL (USD)</option></select>' +
+    '<label id="cm-lc">Comercio</label><input id="cm-com" maxlength="60" placeholder="ej: COPEC" autocomplete="off">' +
+    '<label>Monto</label><input id="cm-monto" inputmode="decimal" placeholder="$0" oninput="cmFmt(this)">' +
+    '<label id="cm-lcu">Cuotas (1 = sin cuotas)</label><input id="cm-cuotas" type="number" min="1" max="72" inputmode="numeric" value="1">' +
+    '<label>Fecha</label><input id="cm-fecha" type="date" value="' + fh.f + '">' +
+    '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="cmGuardar()">Agregar</button><button class="an-btn" style="margin:0" onclick="sheetCerrar()">Cancelar</button></div>');
+}
+function cmTipo() {
+  const ab = $('cm-tipo').value === 'abono';
+  $('cm-com').style.display = $('cm-lc').style.display = $('cm-cuotas').style.display = $('cm-lcu').style.display = ab ? 'none' : '';
+}
+function cmFmt(el) {
+  if($('cm-card').value === 'intl') { el.value = el.value.replace(/[^\d.,]/g, ''); return; }
+  const raw = el.value.replace(/\D/g, '');
+  el.value = raw ? parseInt(raw, 10).toLocaleString('es-CL') : '';
+}
+function cmGuardar() {
+  const tipo = $('cm-tipo').value, card = $('cm-card').value;
+  const monto = pendMonto($('cm-monto').value, card === 'intl');
+  if(!(monto > 0)) { $('cm-monto').style.borderColor = 'var(--red)'; setTimeout(() => { $('cm-monto').style.borderColor = ''; }, 1200); return; }
+  const comercio = $('cm-com').value.trim(), cuotas = Math.max(1, parseInt($('cm-cuotas').value, 10) || 1), fecha = $('cm-fecha').value;
+  const t = fecha ? new Date(fecha + 'T12:00:00').getTime() : Date.now();
+  sheetCerrar();
+  if(tipo === 'abono') {
+    pendRestar(card, monto);
+    regAgregar({ tipo: 'abono', card, monto, comercio: 'Abono a la tarjeta', f: fecha || undefined, src: 'manual' });
+    return;
+  }
+  if(cuotas > 1) {   // se completa en la hoja de compras en cuotas
+    const it = { comercio, t };
+    pendCuotas = { id: 'manual', manual: true, it };
+    setTimeout(() => {
+      openAddInst(card);
+      pendCuotas = { id: 'manual', manual: true, it };
+      $('im-name').value = comercio;
+      $('im-total').value = clp(card === 'intl' ? Math.round(monto * getTC()) : monto);
+      if(fecha) $('im-fecha').value = fecha;
+      $('im-cuotas').value = cuotas;
+      updateInstPreview();
+    }, 300);
+    return;
+  }
+  pendSumar(card, monto);
+  regAgregar({ tipo: 'compra', card, monto, comercio, f: fecha || undefined, cuotas: 1, src: 'manual' });
 }
 
 /* ═════════ CARTOLA DEL BANCO (PDF) ═════════ */
@@ -4948,6 +5110,7 @@ window.onload=async()=>{
       if(c) ['black','tenpo','intl'].forEach(k => { if(c[k]) $('corte-'+k).value = c[k]; }); }
     if(s.mesFact) mesFact = Object.assign({ black:'', tenpo:'', intl:'' }, s.mesFact);
     if(s.historial && typeof s.historial === 'object') historial = s.historial;
+    if(Array.isArray(s.registro)) registro = s.registro;
     if(s.comercios && typeof s.comercios === 'object') comercios = s.comercios;
     if(s.notasMov && typeof s.notasMov === 'object') notasMov = s.notasMov;
     if(Array.isArray(s.categorias) && s.categorias.length) categorias = s.categorias;
