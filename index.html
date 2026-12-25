@@ -2089,9 +2089,10 @@
         <span class="inst-modal-lbl">…o pagar otro monto</span>
         <input type="text" id="pay-monto" class="inst-modal-inp" inputmode="decimal" placeholder="monto que pagaste"
           oninput="payFmtInput(this)" onkeydown="if(event.key==='Enter') pagarFact($('pay-monto').value)">
-        <span class="inst-modal-hint">Aunque pagues un monto distinto, las cuotas de este mes se dan por pagadas.</span>
+        <span class="inst-modal-hint">Si el banco te cobró un monto distinto al de la app, ponlo aquí: se da por pagada toda la facturación (no queda nada pendiente) y las cuotas de este mes se dan por pagadas.</span>
       </div>
-      <button class="inst-modal-save" style="background:transparent;border:1px solid #00c8b4;color:#00c8b4" onclick="pagarFact($('pay-monto').value)">Pagar este monto</button>
+      <button class="inst-modal-save" style="background:transparent;border:1px solid #00c8b4;color:#00c8b4" onclick="pagarFact($('pay-monto').value)">Pagar este monto (pago total)</button>
+      <button class="inst-modal-save" style="background:transparent;border:1px solid #ffaa00;color:#ffaa00" onclick="pagarFact($('pay-monto').value, true)">Pagué solo el mínimo o una parte (el resto queda como deuda)</button>
       <button class="inst-modal-cancel" onclick="closePagar()">Cancelar</button>
     </div>
   </div>
@@ -3111,7 +3112,7 @@ function payFmtInput(el) {
   const raw = el.value.replace(/\D/g, '');
   el.value = raw ? parseInt(raw, 10).toLocaleString('es-CL') : '';
 }
-function pagarFact(monto) {
+function pagarFact(monto, parcial) {
   const card = payCard; if(!card) return;
   const isUSD = card === 'intl';
   const d = factDetalle(card);
@@ -3127,7 +3128,9 @@ function pagarFact(monto) {
   // Cupo usado después de pagar = capital que queda en cuotas + lo facturado que no se pagó (− saldo a favor)
   const kk = isUSD ? 1 / d.tc : 1;
   const deudaNueva = installments[card].reduce((x,i) => x + instCupoRemaining(i), 0) * kk;
-  const uNuevo = Math.max(0, deudaNueva + (d.net - pago));
+  // Siempre se asume que pagas el total facturado: si el monto es distinto es porque el banco cobró otro valor.
+  // Solo si marcas pago parcial/mínimo, lo que falta queda como deuda.
+  const uNuevo = parcial ? Math.max(0, deudaNueva + (d.net - pago)) : Math.max(0, deudaNueva);
   if(isUSD) {
     const u = uNuevo;
     const r = Math.max(0, (parseFloat(($('r-intl').value||'').replace(',','.'))||0) - pago);
@@ -3851,7 +3854,7 @@ function pendPago(id, modo) {
   if(modo === 'fact' && card !== 'intl') {
     const nom = { black: 'Black', tenpo: 'Tenpo' }[card];
     const f = factDetalle(card).total;
-    if(!confirm('Pago de facturación de la ' + nom + ' (' + mesNombre(getMes(card)) + ')\nPagas ' + clp(d.monto) + ' de una facturación de ' + clp(Math.round(f)) + '.\nSe avanzan las cuotas y la tarjeta pasa al mes siguiente. Si te equivocas, puedes deshacerlo.')) return;
+    if(!confirm('Pago de facturación de la ' + nom + ' (' + mesNombre(getMes(card)) + ')\nPagas ' + clp(d.monto) + (Math.abs(d.monto - f) > 1 ? ' (la app calculaba ' + clp(Math.round(f)) + '; se toma como pagada toda la facturación)' : '') + '.\nSe avanzan las cuotas y la tarjeta pasa al mes siguiente. Si te equivocas, puedes deshacerlo.')) return;
     pendMarcar(id);
     payCard = card;
     pagarFact(d.monto);
