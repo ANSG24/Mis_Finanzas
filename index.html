@@ -3513,6 +3513,7 @@ function getFullState() {
     notasMov: notasMov,
     catMov: catMov,
     subsNo: subsNo,
+    pasaje: pasaje,
     subsMan: subsMan,
     intOculto: intOculto,
     intOff: intOff,
@@ -3791,6 +3792,12 @@ function apodoGuardar(comercio, alias) {
   if(!k || !alias || alias === apodoDe(comercio)) return;
   const prev = comercios[k] || {};
   comercios[k] = { alias, cat: prev.cat || catSugerida(comercio) };
+}
+function catGuardar(comercio, cat) {   // categoría para todas las compras de ese comercio
+  const k = comKey(comercio); if(!k || !cat || !catsLista().some(x => x.id === cat)) return;
+  const prev = comercios[k] || {};
+  if(cat === catSugerida(comercio) && !prev.alias) { delete comercios[k]; return; }
+  comercios[k] = { alias: prev.alias || '', cat };
 }
 function pendLeer(id) {
   const it = pendList.find(x => x.id === id), row = pendRow(id);
@@ -4197,17 +4204,42 @@ function regQuitar(id) {
 function compraManual() {
   const fh = regFecha(Date.now());
   sheetAbrir('<h3>＋ Agregar compra</h3><p>Para lo que el correo no leyó. Se suma al Gastado de la tarjeta y queda en el historial.</p>' +
+    '<div style="display:flex;gap:8px;margin-bottom:6px"><button class="an-btn" style="flex:1;margin:0" onclick="pasajeAgregar()">🚌 Pasaje ' + anM(pasaje.monto) + ' (Black)</button><button class="an-btn" style="margin:0" onclick="pasajeEditar()" title="Cambiar el monto del pasaje">✎</button></div>' +
     '<label>Qué es</label><select id="cm-tipo" onchange="cmTipo()"><option value="compra">Compra</option><option value="abono">Abono a la tarjeta</option></select>' +
     '<label>Tarjeta</label><select id="cm-card"><option value="black">Black CLP (termina en 7853)</option><option value="tenpo">Tenpo (termina en 1409)</option><option value="intl">Black INTL (USD)</option></select>' +
-    '<label id="cm-lc">Comercio (como lo escribe el banco)</label><input id="cm-com" maxlength="60" placeholder="ej: COPEC" autocomplete="off">' +
+    '<label id="cm-lc">Comercio (como lo escribe el banco)</label><input id="cm-com" maxlength="60" placeholder="ej: COPEC" autocomplete="off" oninput="cmCatSug()">' +
     '<label id="cm-la">Tu nombre (opcional)</label><input id="cm-alias" maxlength="40" placeholder="ej: Bencina del auto" autocomplete="off">' +
+    '<label id="cm-lcat">Categoría</label><select id="cm-cat">' + catsLista().map(x => '<option value="' + x.id + '">' + x.e + ' ' + escHtml(x.n) + '</option>').join('') + '</select>' +
     '<label>Monto</label><input id="cm-monto" inputmode="decimal" placeholder="$0" oninput="cmFmt(this)">' +
     '<label id="cm-lcu">Cuotas (1 = sin cuotas)</label><input id="cm-cuotas" type="number" min="1" max="72" inputmode="numeric" value="1">' +
     '<label>Fecha</label><input id="cm-fecha" type="date" value="' + fh.f + '">' +
     '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="cmGuardar()">Agregar</button><button class="an-btn" style="margin:0" onclick="sheetCerrar()">Cancelar</button></div>');
 }
+function pasajeAgregar() {
+  pendSumar('black', pasaje.monto);
+  regAgregar({ tipo: 'compra', card: 'black', monto: pasaje.monto, comercio: pasaje.nombre, cuotas: 1, src: 'manual' });
+  apodoGuardar(pasaje.nombre, pasaje.alias);
+  catGuardar(pasaje.nombre, pasaje.cat || 'transp');
+  showSaveIndicator(true, '✓ Pasaje ' + anM(pasaje.monto) + ' anotado en la Black', 2500);
+  sheetCerrar();
+  save();
+}
+function pasajeEditar() {
+  sheetAbrir('<h3>🚌 Botón de pasaje</h3><p>Cambia el monto si sube el precio. El botón anota esta compra en la Black.</p>' +
+    '<label>Monto del pasaje</label><input id="ps-m" inputmode="numeric" value="' + pasaje.monto.toLocaleString('es-CL') + '" oninput="fmtDebtInput(this)">' +
+    '<label>Comercio (como lo escribe el banco)</label><input id="ps-n" maxlength="40" value="' + escHtml(pasaje.nombre) + '">' +
+    '<label>Tu nombre</label><input id="ps-a" maxlength="40" value="' + escHtml(pasaje.alias) + '">' +
+    '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="pasajeGuardar()">Guardar</button><button class="an-btn" style="margin:0" onclick="sheetCerrar()">Cancelar</button></div>');
+}
+function pasajeGuardar() {
+  const m = parseDebtAmt($('ps-m').value); if(!(m > 0)) return;
+  pasaje = { monto: m, nombre: ($('ps-n').value.trim() || 'BUSMATICK'), alias: ($('ps-a').value.trim() || 'Pasaje micro'), cat: 'transp' };
+  sheetCerrar(); save(); compraManual();
+}
+function cmCatSug() { const c = comercios[comKey($('cm-com').value)]; $('cm-cat').value = (c && c.cat) || catSugerida($('cm-com').value); }
 function cmTipo() {
   const ab = $('cm-tipo').value === 'abono';
+  $('cm-cat').style.display = $('cm-lcat').style.display = ab ? 'none' : '';
   $('cm-com').style.display = $('cm-lc').style.display = $('cm-alias').style.display = $('cm-la').style.display = $('cm-cuotas').style.display = $('cm-lcu').style.display = ab ? 'none' : '';
 }
 function cmFmt(el) {
@@ -4221,6 +4253,7 @@ function cmGuardar() {
   if(!(monto > 0)) { $('cm-monto').style.borderColor = 'var(--red)'; setTimeout(() => { $('cm-monto').style.borderColor = ''; }, 1200); return; }
   const comercio = $('cm-com').value.trim(), alias = $('cm-alias').value.trim(), cuotas = Math.max(1, parseInt($('cm-cuotas').value, 10) || 1), fecha = $('cm-fecha').value;
   const t = fecha ? new Date(fecha + 'T12:00:00').getTime() : Date.now();
+  const cat = $('cm-cat').value;
   sheetCerrar();
   if(tipo === 'abono') {
     pendRestar(card, monto);
@@ -4229,7 +4262,7 @@ function cmGuardar() {
   }
   if(cuotas > 1) {   // se completa en la hoja de compras en cuotas
     const it = { comercio, t };
-    apodoGuardar(comercio, alias);
+    apodoGuardar(comercio, alias); catGuardar(comercio, cat);
     pendCuotas = { id: 'manual', manual: true, it };
     setTimeout(() => {
       openAddInst(card);
@@ -4243,7 +4276,7 @@ function cmGuardar() {
     }, 300);
     return;
   }
-  apodoGuardar(comercio, alias);
+  apodoGuardar(comercio, alias); catGuardar(comercio, cat);
   pendSumar(card, monto);
   regAgregar({ tipo: 'compra', card, monto, comercio, f: fecha || undefined, cuotas: 1, src: 'manual' });
 }
@@ -4935,6 +4968,7 @@ const CAT_COLORS = ['#00c8b4', '#00e5ff', '#6c8cff', '#a779ff', '#ff7ac6', '#ff5
 
 let comercios = {};     // clave del banco → { alias, cat }
 let notasMov = {};      // id del movimiento → nota
+let pasaje = { monto: 580, nombre: 'BUSMATICK', alias: 'Pasaje micro', cat: 'transp' };   // botón de acceso rápido
 let subsNo = [];      // comercios que NO son suscripción (los marqué yo)
 let subsMan = [];     // suscripciones agregadas a mano {id,n,m,card}
 let intOculto = {};   // avisos de intereses ocultos: 'card|vencimiento' → true
@@ -5473,6 +5507,7 @@ window.onload=async()=>{
     if(s.notasMov && typeof s.notasMov === 'object') notasMov = s.notasMov;
     if(s.catMov && typeof s.catMov === 'object') catMov = s.catMov;
     if(Array.isArray(s.subsNo)) subsNo = s.subsNo;
+    if(s.pasaje && s.pasaje.monto > 0) pasaje = Object.assign({ cat: 'transp' }, s.pasaje);
     if(Array.isArray(s.subsMan)) subsMan = s.subsMan;
     if(s.intOculto && typeof s.intOculto === 'object') intOculto = s.intOculto;
     intOff = !!s.intOff;
