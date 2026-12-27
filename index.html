@@ -1619,6 +1619,10 @@
       <label>Tenpo</label><input type="number" id="corte-tenpo" class="tc-input" min="1" max="31" placeholder="día" inputmode="numeric" style="width:70px" oninput="onCorteChange()">
       <label>Black INTL</label><input type="number" id="corte-intl" class="tc-input" min="1" max="31" placeholder="día" inputmode="numeric" style="width:70px" oninput="onCorteChange()">
       <span style="flex-basis:100%;font-size:11px;color:var(--muted)">Opcional. Solo sirve para sugerir en qué cuota vas al agregar una compra con fecha.</span>
+      <div style="flex-basis:100%;height:1px;background:var(--border)"></div>
+      <label style="flex-basis:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)"><span>Mostrar tarjetas de débito y cuentas<small style="display:block;font-size:11px;color:var(--muted);margin-top:2px">Apagado: la app se ve como siempre</small></span><input type="checkbox" id="deb-on" onchange="debToggle(this.checked)" style="width:22px;height:22px;accent-color:#00c8b4"></label>
+      <button class="inst-add-btn" style="flex-basis:100%" onclick="debForm()">＋ Agregar tarjeta</button>
+      <button class="inst-add-btn" style="flex-basis:100%" onclick="respaldoDescargar()">💾 Descargar respaldo de mis datos</button>
     </div>
   </div>
 
@@ -1628,6 +1632,10 @@
 
     <div class="section-label">// tarjetas registradas</div>
 
+    <div id="vista-pill" style="display:none;justify-content:flex-end;margin:0 0 8px"><div style="display:flex;background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:3px;font-size:12px">
+      <button id="vp-cred" onclick="debVista(false)" style="padding:6px 14px;border-radius:999px;border:0;cursor:pointer;font:inherit">Crédito</button>
+      <button id="vp-deb" onclick="debVista(true)" style="padding:6px 14px;border-radius:999px;border:0;cursor:pointer;font:inherit">Débito</button></div></div>
+    <div id="deb-view" style="display:none"></div>
     <div class="carousel-wrapper">
       <div class="carousel-track" id="carousel-track">
 
@@ -2520,7 +2528,7 @@ async function loadDebts() {
 /* ═════════ RESUMEN TARJETAS ═════════ */
 function updateCardSummary() {
   try { regBadge(); } catch(e) {}
-  try { intRender(); } catch(e) {}
+  try { intRender(); debRender(); } catch(e) {}
   const bU = parse($('u-black').value);
   const bR = parse($('r-black').value);
   const tU = parse($('u-tenpo').value);
@@ -3513,6 +3521,8 @@ function getFullState() {
     notasMov: notasMov,
     catMov: catMov,
     subsNo: subsNo,
+    cuentas: cuentas,
+    debitoOn: debitoOn,
     pasaje: pasaje,
     subsMan: subsMan,
     intOculto: intOculto,
@@ -5005,6 +5015,9 @@ const CAT_COLORS = ['#00c8b4', '#00e5ff', '#6c8cff', '#a779ff', '#ff7ac6', '#ff5
 let comercios = {};     // clave del banco → { alias, cat }
 let notasMov = {};      // id del movimiento → nota
 let pasaje = { monto: 580, nombre: 'BUSMATICK', alias: 'Pasaje micro', cat: 'transp' };   // botón de acceso rápido
+let cuentas = [];      // tarjetas de débito y cuentas (secundario)
+let debitoOn = false;  // interruptor en Ajustes
+let vistaDeb = false;  // pastilla Crédito | Débito (no se guarda)
 let subsNo = [];      // comercios que NO son suscripción (los marqué yo)
 let subsMan = [];     // suscripciones agregadas a mano {id,n,m,card}
 let intOculto = {};   // avisos de intereses ocultos: 'card|vencimiento' → true
@@ -5335,6 +5348,155 @@ function anConsejos() {
   return h;
 }
 
+/* ═════════ TARJETAS DE DÉBITO Y CUENTAS (secundario) ═════════ */
+const DEB_COLORES = ['#2b2b36','#4a4a5a','#8a8a99','#d9d9e3','#e5232b','#ff5a4d','#ff7a59','#ff9f43','#ffc300','#e5b300','#a3d33f','#2ecc71','#17a05d','#00c8b4','#00b3d9','#35c3ff','#2f86ff','#1456c8','#3f4fd1','#6a3fd1','#9a6cff','#c35cff','#ff4fa3','#d6246e','#8f0018','#6b3a1f','#b07a4a','#0b3d2e','#0a2a5e','#111111'];
+const DEB_BANCOS = ['Banco de Chile','Banco Santander','BancoEstado','BCI','Scotiabank','Itaú','Banco Falabella','Banco Security','Tenpo','Mercado Pago','Cuenta RUT'];
+const DEB_TIPOS = ['Cuenta corriente','Cuenta vista','Cuenta RUT','Cuenta de ahorro','Prepago'];
+function debHex(h) { h = String(h || '#2b2b36').replace('#', ''); if(h.length === 3) h = h.split('').map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16) || 0); }
+function debMezcla(h, t, k) { const a = debHex(h); return '#' + a.map(v => Math.max(0, Math.min(255, Math.round(v + (t - v) * k))).toString(16).padStart(2, '0')).join(''); }
+function debLuz(h) { const [r, g, b] = debHex(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
+function debFondo(c, estilo) {
+  if(estilo === 'liso') return c;
+  if(estilo === 'ondas') return 'radial-gradient(circle at 85% 10%,rgba(255,255,255,.28) 0,rgba(255,255,255,0) 38%),radial-gradient(circle at 10% 95%,rgba(0,0,0,.30) 0,rgba(0,0,0,0) 45%),repeating-radial-gradient(circle at 100% 0,rgba(255,255,255,.07) 0 2px,rgba(255,255,255,0) 2px 26px),linear-gradient(135deg,' + debMezcla(c, 255, .18) + ' 0%,' + c + ' 55%,' + debMezcla(c, 0, .35) + ' 100%)';
+  return 'linear-gradient(135deg,' + debMezcla(c, 255, .22) + ',' + c + ' 55%,' + debMezcla(c, 0, .35) + ')';
+}
+function debToggle(on) { debitoOn = !!on; if(!debitoOn) vistaDeb = false; save(); debRender(); }
+function debVista(v) { vistaDeb = !!v; debRender(); }
+function debMes(c) {
+  const hoy = regFecha(Date.now()).f.slice(0, 7);
+  const m = (c.movs || []).filter(x => x.f.slice(0, 7) === hoy);
+  return { entro: m.filter(x => x.tipo !== 'compra').reduce((t, x) => t + x.monto, 0), salio: m.filter(x => x.tipo === 'compra').reduce((t, x) => t + x.monto, 0) };
+}
+function debVisual(c, vivo) {
+  const claro = debLuz(c.color) > 0.62, tx = claro ? '#111' : '#fff', tx2 = claro ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.85)';
+  return '<div class="visual-card card-tenpo" style="background:' + debFondo(c.color, c.estilo) + ';color:' + tx + '">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;z-index:2;position:relative"><div style="font-weight:800;font-size:clamp(16px,3.5vw,22px)">' + escHtml(c.banco || 'Banco') + '</div><span style="font-family:var(--mono);font-size:10px;letter-spacing:.26em;color:' + tx2 + '">DÉBITO</span></div>' +
+    '<div class="chip"></div>' +
+    '<div style="position:relative;z-index:2;font-family:var(--mono);font-size:19px;letter-spacing:.1em;margin:6px 0 4px">•••• •••• •••• ' + escHtml(c.ult4 || '0000') + '</div>' +
+    '<div style="position:relative;z-index:2;font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:' + tx2 + ';margin-bottom:12px;text-transform:uppercase">' + escHtml(c.tipoCta || 'Cuenta corriente') + '</div>' +
+    '<div class="card-inputs"><div class="cinput-g" style="grid-column:1/-1"><label style="color:' + tx2 + '">Saldo disponible</label>' +
+    (vivo ? '<input type="text" inputmode="numeric" autocomplete="off" value="' + clp(c.saldo || 0) + '" oninput="debSaldo(\'' + c.id + '\',this)" style="font-size:28px;font-weight:700;color:' + tx + '">' : '<input type="text" value="' + clp(c.saldo || 0) + '" readonly style="font-size:28px;font-weight:700;color:' + tx + '">') +
+    '</div></div></div>';
+}
+function debSaldo(id, el) {
+  const c = cuentas.find(x => x.id === id); if(!c) return;
+  c.saldo = parse(el.value) * (/^\s*-/.test(el.value) ? -1 : 1);
+  const v = el.value.replace(/[^\d-]/g, ''); if(v && v !== '-') el.value = clp(c.saldo);
+  save();
+}
+function debRender() {
+  const on = $('deb-on'); if(on) on.checked = debitoOn;
+  const pill = $('vista-pill'); if(!pill) return;
+  pill.style.display = debitoOn ? 'flex' : 'none';
+  const act = 'background:rgba(0,229,255,.14);color:var(--cyan);font-weight:700', inact = 'background:transparent;color:var(--muted)';
+  $('vp-cred').style.cssText += ';' + (vistaDeb ? inact : act); $('vp-deb').style.cssText += ';' + (vistaDeb ? act : inact);
+  const show = debitoOn && vistaDeb;
+  document.querySelector('.carousel-wrapper').style.display = show ? 'none' : '';
+  document.querySelector('.carousel-controls').style.display = show ? 'none' : '';
+  const v = $('deb-view'); v.style.display = show ? 'block' : 'none';
+  if(!show) { v.innerHTML = ''; return; }
+  if($('deb-view').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  const fm = n => clp(Math.round(n));
+  v.innerHTML = (cuentas.length ? cuentas.map(c => {
+    const m = debMes(c), movs = (c.movs || []).slice().sort((a, b) => (b.f + b.h).localeCompare(a.f + a.h));
+    const ver = debVer[c.id] ? movs : movs.slice(0, 6);
+    return '<div style="display:flex;flex-direction:column;gap:14px;max-width:560px;margin:0 auto 22px">' + debVisual(c, true) +
+      '<div class="glass info-panel">' +
+      '<div style="display:flex;gap:10px;margin-bottom:12px"><div style="flex:1;padding:10px;border-radius:12px;background:var(--panel2,rgba(255,255,255,.05));border:1px solid var(--border)"><div style="font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted)">ENTRÓ ESTE MES</div><b style="color:var(--green);font-size:17px">+' + fm(m.entro) + '</b></div><div style="flex:1;padding:10px;border-radius:12px;background:var(--panel2,rgba(255,255,255,.05));border:1px solid var(--border)"><div style="font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted)">SALIÓ ESTE MES</div><b style="color:var(--red);font-size:17px">−' + fm(m.salio) + '</b></div></div>' +
+      '<div style="display:flex;gap:10px;margin-bottom:14px"><button onclick="debMov(\'' + c.id + '\',\'compra\')" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,61,104,.12);border:1px solid rgba(255,61,104,.5);color:var(--red);font-weight:700;font-size:14px;cursor:pointer">− Compra</button><button onclick="debMov(\'' + c.id + '\',\'ingreso\')" style="flex:1;padding:12px;border-radius:12px;background:rgba(0,229,160,.12);border:1px solid rgba(0,229,160,.5);color:var(--green);font-weight:700;font-size:14px;cursor:pointer">＋ Ingreso</button></div>' +
+      '<div style="font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);margin-bottom:4px">MOVIMIENTOS</div>' +
+      (ver.length ? ver.map(x => { const ci = x.tipo === 'compra' ? catInfo(debCat(x)) : { e: x.tipo === 'interes' ? '📈' : '💰' }; const fd = x.f.split('-').reverse().slice(0, 2).join('/');
+        return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border);font-size:13px"><span style="font-size:18px">' + ci.e + '</span><div style="flex:1;min-width:0"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escHtml(x.comercio || (x.tipo === 'interes' ? 'Intereses' : x.tipo === 'ingreso' ? 'Ingreso' : 'Compra')) + '</div><div style="font-size:11px;color:var(--muted)">' + fd + ' ' + x.h + '</div></div><b style="color:var(--' + (x.tipo === 'compra' ? 'red' : 'green') + ')">' + (x.tipo === 'compra' ? '−' : '+') + fm(x.monto) + '</b><button onclick="debQuitar(\'' + c.id + '\',\'' + x.id + '\')" title="Quitar (devuelve el saldo)" style="background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px">✕</button></div>'; }).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 0">Todavía no hay movimientos. Usa “− Compra” o “＋ Ingreso”.</div>') +
+      (movs.length > 6 ? '<button onclick="debVer[\'' + c.id + '\']=!debVer[\'' + c.id + '\'];debRender()" style="margin-top:8px;background:none;border:0;color:var(--cyan);cursor:pointer;font-size:12px">' + (debVer[c.id] ? 'Ver menos' : 'Ver todos (' + movs.length + ')') + '</button>' : '') +
+      '<div style="display:flex;gap:8px;margin-top:12px"><button class="inst-add-btn" style="margin:0;flex:1" onclick="debForm(\'' + c.id + '\')">✎ Editar tarjeta</button></div></div></div>';
+  }).join('') : '<div class="glass" style="padding:20px;text-align:center;max-width:560px;margin:0 auto 22px;font-size:13px;color:var(--muted)">Todavía no tienes tarjetas de débito ni cuentas.</div>') +
+    '<div style="max-width:560px;margin:0 auto 18px"><button class="inst-add-btn" style="width:100%" onclick="debForm()">＋ Agregar tarjeta</button></div>';
+}
+let debVer = {};
+function debCat(x) { if(x.cat && catsLista().some(c => c.id === x.cat)) return x.cat; const c = comercios[comKey(x.comercio)]; return (c && c.cat && catsLista().some(k => k.id === c.cat)) ? c.cat : catSugerida(x.comercio); }
+function debMov(id, tipo) {
+  const compra = tipo === 'compra';
+  sheetAbrir('<h3>' + (compra ? '− Compra con débito' : '＋ Ingreso a la cuenta') + '</h3>' +
+    (compra ? '' : '<label>Tipo</label><select id="dm-tipo"><option value="ingreso">Ingreso (sueldo, transferencia…)</option><option value="interes">Intereses ganados</option></select>') +
+    '<label>' + (compra ? 'Comercio' : 'Concepto') + '</label><input id="dm-com" maxlength="60" autocomplete="off" placeholder="' + (compra ? 'ej: SUPERMERCADO UNIMARC' : 'ej: Sueldo') + '"' + (compra ? ' oninput="debCatSug()"' : '') + '>' +
+    (compra ? '<label>Categoría</label><select id="dm-cat">' + catsLista().map(x => '<option value="' + x.id + '">' + x.e + ' ' + escHtml(x.n) + '</option>').join('') + '</select>' : '') +
+    '<label>Monto</label><input id="dm-monto" inputmode="numeric" placeholder="$0" oninput="debFmt(this)">' +
+    '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="debMovGuardar(\'' + id + '\',\'' + tipo + '\')">Guardar</button><button class="an-btn" style="margin:0" onclick="sheetCerrar()">Cancelar</button></div>');
+  setTimeout(() => $('dm-com').focus(), 300);
+}
+function debFmt(el) { const n = parse(el.value); el.value = n ? clp(n) : ''; }
+function debCatSug() { const c = comercios[comKey($('dm-com').value)]; $('dm-cat').value = (c && c.cat) || catSugerida($('dm-com').value); }
+function debMovGuardar(id, tipo) {
+  const c = cuentas.find(x => x.id === id); if(!c) return;
+  const monto = parse($('dm-monto').value); if(!(monto > 0)) { $('dm-monto').focus(); return; }
+  const com = $('dm-com').value.trim();
+  const t = tipo === 'compra' ? 'compra' : $('dm-tipo').value;
+  const fh = regFecha(Date.now());
+  const mv = { id: 'd' + Date.now() + Math.floor(Math.random() * 1000), f: fh.f, h: fh.h, tipo: t, comercio: com, monto };
+  if(tipo === 'compra') { const cat = $('dm-cat').value; catGuardar(com, cat); }
+  c.movs = (c.movs || []).concat(mv).slice(-1500);
+  c.saldo = (c.saldo || 0) + (t === 'compra' ? -monto : monto);
+  sheetCerrar(); save(); debRender();
+}
+function debQuitar(cid, mid) {
+  const c = cuentas.find(x => x.id === cid); if(!c) return;
+  const m = (c.movs || []).find(x => x.id === mid); if(!m) return;
+  if(!confirm('¿Quitar este movimiento?\nEl saldo de la tarjeta vuelve a como estaba antes de él.')) return;
+  c.saldo = (c.saldo || 0) + (m.tipo === 'compra' ? m.monto : -m.monto);
+  c.movs = c.movs.filter(x => x.id !== mid); save(); debRender();
+}
+let debEd = null, debDraft = null;
+function debForm(id) {
+  const c = id ? cuentas.find(x => x.id === id) : null;
+  debEd = id || null;
+  debDraft = c ? Object.assign({}, c) : { color: '#2f86ff', estilo: 'degradado', banco: '', tipoCta: 'Cuenta corriente', ult4: '', saldo: 0 };
+  const d = debDraft;
+  sheetAbrir('<h3>' + (c ? '✎ Editar tarjeta' : '＋ Agregar tarjeta') + '</h3>' +
+    '<label>Tipo de tarjeta</label><select id="df-tipo" onchange="debFormTipo()"><option value="deb">Débito / cuenta</option><option value="cred">Crédito</option></select>' +
+    '<div id="df-cred" class="ej" style="display:none">Las tarjetas de <b>crédito</b> nuevas se agregan en la siguiente etapa (con cupo, corte y vencimiento). Por ahora puedes crear tarjetas de débito y cuentas.</div>' +
+    '<div id="df-deb">' +
+    '<div id="df-prev" style="margin:10px 0 4px"></div>' +
+    '<label>Banco</label><input id="df-banco" list="df-bancos" maxlength="30" autocomplete="off" value="' + escHtml(d.banco) + '" placeholder="ej: Banco de Chile" oninput="debFormLeer()"><datalist id="df-bancos">' + DEB_BANCOS.map(b => '<option value="' + b + '">').join('') + '</datalist>' +
+    '<label>Tipo de cuenta</label><select id="df-cta" onchange="debFormLeer()">' + DEB_TIPOS.map(t => '<option' + (t === d.tipoCta ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+    '<label>Últimos 4 dígitos</label><input id="df-ult" inputmode="numeric" maxlength="4" autocomplete="off" value="' + escHtml(d.ult4) + '" placeholder="0000" oninput="this.value=this.value.replace(/\\D/g,\'\');debFormLeer()">' +
+    '<label>Color</label><div id="df-cols" style="display:grid;grid-template-columns:repeat(8,1fr);gap:9px;margin:4px 0 8px"></div>' +
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><span style="font-size:12px;color:var(--muted)">Otro color</span><input type="color" id="df-color" value="' + d.color + '" oninput="debDraft.color=this.value;debFormLeer()" style="width:48px;height:30px;padding:0;border:0;background:none"></div>' +
+    '<label>Estilo</label><select id="df-estilo" onchange="debFormLeer()"><option value="liso"' + (d.estilo === 'liso' ? ' selected' : '') + '>Liso</option><option value="degradado"' + (d.estilo === 'degradado' ? ' selected' : '') + '>Degradado</option><option value="ondas"' + (d.estilo === 'ondas' ? ' selected' : '') + '>Con ondas</option></select>' +
+    '<label>' + (c ? 'Saldo actual' : 'Saldo inicial') + '</label><input id="df-saldo" inputmode="numeric" placeholder="$0" value="' + (d.saldo ? clp(d.saldo) : '') + '" oninput="debFmt(this);debFormLeer()">' +
+    '</div>' +
+    '<div style="display:flex;gap:8px;margin-top:16px"><button id="df-ok" class="an-btn pri" style="flex:1;margin:0" onclick="debFormGuardar()">' + (c ? 'Guardar' : 'Crear tarjeta') + '</button><button class="an-btn" style="margin:0" onclick="sheetCerrar()">Cancelar</button></div>' +
+    (c ? '<button class="an-btn" style="margin:10px 0 0;color:var(--red)" onclick="debEliminar()">Eliminar esta tarjeta</button>' : ''));
+  debFormLeer();
+}
+function debFormTipo() { const cr = $('df-tipo').value === 'cred'; $('df-cred').style.display = cr ? 'block' : 'none'; $('df-deb').style.display = cr ? 'none' : 'block'; $('df-ok').style.display = cr ? 'none' : ''; }
+function debFormLeer() {
+  const d = debDraft; if(!d || !$('df-banco')) return;
+  d.banco = $('df-banco').value.trim(); d.tipoCta = $('df-cta').value; d.ult4 = $('df-ult').value; d.estilo = $('df-estilo').value; d.saldo = parse($('df-saldo').value) * (/^\s*-/.test($('df-saldo').value) ? -1 : 1);
+  $('df-prev').innerHTML = debVisual(d, false);
+  $('df-cols').innerHTML = DEB_COLORES.map(c => '<i onclick="debDraft.color=\'' + c + '\';$(\'df-color\').value=\'' + c + '\';debFormLeer()" style="aspect-ratio:1;border-radius:50%;display:block;cursor:pointer;background:' + c + ';border:1px solid rgba(255,255,255,.18);' + (c.toLowerCase() === String(d.color).toLowerCase() ? 'outline:2px solid #fff;outline-offset:2px' : '') + '"></i>').join('');
+}
+function debFormGuardar() {
+  debFormLeer(); const d = debDraft;
+  if(!d.banco) { $('df-banco').focus(); return; }
+  if(debEd) { const c = cuentas.find(x => x.id === debEd); if(c) Object.assign(c, { banco: d.banco, tipoCta: d.tipoCta, ult4: d.ult4, color: d.color, estilo: d.estilo, saldo: d.saldo }); }
+  else cuentas.push({ id: 'c' + Date.now().toString(36), banco: d.banco, tipoCta: d.tipoCta, ult4: d.ult4, color: d.color, estilo: d.estilo, saldo: d.saldo, movs: [] });
+  if(!debitoOn) { debitoOn = true; }
+  vistaDeb = true;
+  sheetCerrar(); save(); debRender();
+}
+function debEliminar() {
+  if(!confirm('¿Eliminar esta tarjeta y todos sus movimientos?')) return;
+  cuentas = cuentas.filter(x => x.id !== debEd); sheetCerrar(); save(); debRender();
+}
+function respaldoDescargar() {
+  try {
+    const blob = new Blob([JSON.stringify(getFullState(), null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'), hoy = regFecha(Date.now()).f;
+    a.href = URL.createObjectURL(blob); a.download = 'mis-finanzas-respaldo-' + hoy + '.json';
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  } catch(e) { alert('No se pudo descargar el respaldo en este dispositivo.'); }
+}
+
 /* ── Suscripciones ── */
 function subsDetectar() {
   const ms = anMovs().filter(m => m.t === 'compra' && m.v > 0);
@@ -5543,6 +5705,8 @@ window.onload=async()=>{
     if(s.notasMov && typeof s.notasMov === 'object') notasMov = s.notasMov;
     if(s.catMov && typeof s.catMov === 'object') catMov = s.catMov;
     if(Array.isArray(s.subsNo)) subsNo = s.subsNo;
+    if(Array.isArray(s.cuentas)) cuentas = s.cuentas;
+    debitoOn = !!s.debitoOn;
     if(s.pasaje && s.pasaje.monto > 0) pasaje = Object.assign({ cat: 'transp' }, s.pasaje);
     if(Array.isArray(s.subsMan)) subsMan = s.subsMan;
     if(s.intOculto && typeof s.intOculto === 'object') intOculto = s.intOculto;
@@ -5614,7 +5778,7 @@ window.onload=async()=>{
   // ✅ Ahora sí se puede guardar
   dataLoaded = true;
   try { regBadge(); } catch(e) {}
-  try { intRender(); } catch(e) {}
+  try { intRender(); debRender(); } catch(e) {}
   if(needsUpload) save(); // el teléfono tenía datos más nuevos (o Drive estaba vacío): subirlos
   pendInit(); // ahora sí: revisa si llegaron compras nuevas desde el Atajo
 
