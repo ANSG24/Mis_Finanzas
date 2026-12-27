@@ -3750,7 +3750,8 @@ function pendRender() {
     const extra = pago ? '' : (it.cuotas > 1 ? ' · ' + it.cuotas + ' cuotas' : '');
     return `<div class="pend-item" data-id="${escHtml(it.id)}">
       <div class="pend-top"><span class="pend-name">${escHtml(nombre)}</span><span class="pend-when">${escHtml(pendCuando(it.t))}</span></div>
-      ${pago ? '' : `<input class="inst-modal-inp pend-alias" style="margin-bottom:8px" maxlength="40" autocomplete="off" placeholder="Tu nombre para esta compra (opcional)" value="${escHtml(apodo)}" aria-label="Tu nombre">`}
+      ${pago ? '' : `<input class="inst-modal-inp pend-alias" style="margin-bottom:8px" maxlength="40" autocomplete="off" placeholder="Tu nombre para esta compra (opcional)" value="${escHtml(apodo)}" aria-label="Tu nombre">
+      <select class="inst-modal-inp pend-cat" style="margin-bottom:8px" aria-label="Categoría">${catsLista().map(x => '<option value="' + x.id + '"' + (x.id === pendCatDe(it.comercio) ? ' selected' : '') + '>' + x.e + ' ' + escHtml(x.n) + '</option>').join('')}</select>`}
       <div class="pend-row">
         <input class="inst-modal-inp pend-monto" inputmode="decimal" oninput="pendFmtInput(this)" value="${escHtml(pendFmtMonto(pendMonto(it.monto, usd), usd))}" aria-label="Monto">
         <select class="inst-modal-inp pend-card" onchange="pendCambioTarjeta('${escHtml(it.id)}')" aria-label="Tarjeta">
@@ -3799,6 +3800,7 @@ function catGuardar(comercio, cat) {   // categoría para todas las compras de e
   if(cat === catSugerida(comercio) && !prev.alias) { delete comercios[k]; return; }
   comercios[k] = { alias: prev.alias || '', cat };
 }
+function pendCatDe(comercio) { const c = comercios[comKey(comercio)]; return (c && c.cat && catsLista().some(x => x.id === c.cat)) ? c.cat : catSugerida(comercio); }
 function pendLeer(id) {
   const it = pendList.find(x => x.id === id), row = pendRow(id);
   if(!it || !row) return null;
@@ -3811,7 +3813,8 @@ function pendLeer(id) {
     return null;
   }
   const ai = row.querySelector('.pend-alias');
-  return { it, card, monto, alias: ai ? ai.value.trim() : '' };
+  const ci = row.querySelector('.pend-cat');
+  return { it, card, monto, alias: ai ? ai.value.trim() : '', cat: ci ? ci.value : '' };
 }
 function pendMarcar(id) {
   if(!procesadas.includes(id)) procesadas.push(id);
@@ -3850,7 +3853,7 @@ function pendAprobar(id) {
   const d = pendLeer(id); if(!d) return;
   pendMarcar(id);
   if(d.it.tipo === 'pago') { pendRestar(d.card, d.monto); regAgregar({ tipo: 'abono', card: d.card, monto: d.monto, comercio: 'Pago a la tarjeta', t: d.it.t, src: 'correo' }); }
-  else { apodoGuardar(d.it.comercio, d.alias); pendSumar(d.card, d.monto); regAgregar({ tipo: 'compra', card: d.card, monto: d.monto, comercio: d.it.comercio, t: d.it.t, cuotas: 1, src: 'correo' }); }
+  else { apodoGuardar(d.it.comercio, d.alias); catGuardar(d.it.comercio, d.cat); pendSumar(d.card, d.monto); regAgregar({ tipo: 'compra', card: d.card, monto: d.monto, comercio: d.it.comercio, t: d.it.t, cuotas: 1, src: 'correo' }); }
   pendResolver([id]);
   pendRender();
 }
@@ -3887,7 +3890,7 @@ function pendACuotas(id) {
   pendCerrar();
   openAddInst(d.card);
   pendCuotas = { id: id, it: d.it };   // openAddInst no lo borra, pero lo dejamos explícito
-  apodoGuardar(d.it.comercio, d.alias);
+  apodoGuardar(d.it.comercio, d.alias); catGuardar(d.it.comercio, d.cat);
   $('im-name').value  = apodoDe(d.it.comercio) || d.alias || d.it.comercio || '';
   $('im-banco').value = String(d.it.comercio || '').toUpperCase().replace(/\s+/g, ' ').slice(0, 80);   // el nombre original, para emparejar con la cartola
   $('im-total').value = clp(d.card === 'intl' ? Math.round(d.monto * getTC()) : d.monto);
@@ -4074,7 +4077,41 @@ function regBadge() {
   el.textContent = n ? '⚠ ' + n + (n === 1 ? ' diferencia' : ' diferencias') + ' con la cartola' : 'desde la facturación';
   el.style.color = n ? '#f5b301' : '';
 }
+function regRenderTodas() {
+  const hoyF = regFecha(Date.now()).f;
+  const d0 = new Date(hoyF + 'T12:00:00'); d0.setDate(d0.getDate() - 30);
+  const desde = d0.toISOString().slice(0, 10);
+  const filas = registro.filter(r => r.f >= desde).sort((a, b) => (b.f + b.h).localeCompare(a.f + a.h));
+  const aClp = r => r.card === 'intl' ? r.monto * getTC() : r.monto;
+  const sumC = filas.filter(r => r.tipo === 'compra').reduce((t, r) => t + aClp(r), 0);
+  const sumP = filas.filter(r => r.tipo !== 'compra').reduce((t, r) => t + aClp(r), 0);
+  const fm = r => r.card === 'intl' ? 'USD ' + Number(r.monto).toFixed(2) : clp(Math.round(r.monto));
+  const fd = r => { const q = r.f.split('-'); return q[2] + '/' + q[1] + ' ' + r.h; };
+  const ico = { compra: '🛍', abono: '↩', pago: '✓' }, etq = { compra: '', abono: 'Abono', pago: 'Pago de facturación' };
+  const dd = desde.split('-');
+  let h = '<h3>🧾 Compras del mes</h3><p>Lo último que has hecho con todas tus tarjetas de crédito, de lo más nuevo a lo más antiguo. Aquí no importa la fecha de facturación.</p>' +
+    regSelectorTarjeta() +
+    '<p style="margin-top:8px;font-size:11px">Últimos 30 días, desde el ' + dd[2] + '/' + dd[1] + '/' + dd[0] + '.</p>' +
+    '<div class="ej">Compras <b>' + clp(Math.round(sumC)) + '</b>' + (sumP > 0 ? ' · Abonos y pagos <b>' + clp(Math.round(sumP)) + '</b>' : '') + ' · ' + filas.length + (filas.length === 1 ? ' movimiento' : ' movimientos') + '</div>';
+  if(!filas.length) h += '<p>No hay movimientos en los últimos 30 días.</p>';
+  filas.forEach(r => {
+    const ap = r.tipo === 'compra' ? apodoDe(r.comercio) : '', nom = ap || r.comercio || (r.tipo === 'compra' ? 'Compra' : etq[r.tipo]);
+    h += '<div class="reg-row" style="cursor:pointer" onclick="regEditar(\'' + r.id + '\')"><span>' + ico[r.tipo] + '</span><span>' + escHtml(nom) +
+      '<small>' + fd(r) + ' · ' + regNom[r.card] + (r.cuotas > 1 ? ' · ' + r.cuotas + ' cuotas' : '') + '</small>' +
+      (ap && r.comercio ? '<small>Original: ' + escHtml(r.comercio) + '</small>' : '') + '</span>' +
+      '<b style="' + (r.tipo !== 'compra' ? 'color:var(--green)' : '') + '">' + (r.tipo !== 'compra' ? '−' : '') + fm(r) + '</b>' +
+      '<button class="reg-x" title="Quitar del historial (no cambia el Gastado)" onclick="event.stopPropagation();regQuitar(\'' + r.id + '\')">✕</button></div>';
+  });
+  h += '<div style="display:flex;gap:8px;margin-top:16px"><button class="an-btn pri" style="flex:1;margin:0" onclick="sheetCerrar()">Cerrar</button></div>';
+  sheetAbrir(h);
+}
+function regSelectorTarjeta() {
+  return '<label>Tarjeta</label><select onchange="regSel.card=this.value;regSel.per=\'\';regRender()">' +
+    '<option value="todas"' + (regSel.card === 'todas' ? ' selected' : '') + '>Todas las de crédito (últimos 30 días)</option>' +
+    ['black', 'tenpo', 'intl'].map(c => '<option value="' + c + '"' + (regSel.card === c ? ' selected' : '') + '>' + regNom[c] + '</option>').join('') + '</select>';
+}
 function regRender() {
+  if(regSel.card === 'todas') return regRenderTodas();
   const hoyF = regFecha(Date.now()).f;
   const cards = [regSel.card], base = regSel.card;
   const actual = regPeriodo(base, hoyF);
@@ -4096,8 +4133,7 @@ function regRender() {
   if(con) regAprender(con, filas);
   let h = '<h3>🧾 Compras del mes</h3>' +
     '<p>Lo que has aprobado o agregado, ordenado por período de facturación' + (corteDe(base) ? ' (corte día ' + corteDe(base) + (getCortes()[base] ? '' : ', tomado de tu última cartola') + ')' : ' (por mes calendario; define el día de corte en la tarjeta para ajustarlo)') + '. Toca una compra para ponerle tu nombre.</p>' +
-    '<label>Tarjeta</label><select onchange="regSel.card=this.value;regSel.per=\'\';regRender()">' +
-      ['black', 'tenpo', 'intl'].map(c => '<option value="' + c + '"' + (regSel.card === c ? ' selected' : '') + '>' + regNom[c] + '</option>').join('') + '</select>' +
+    regSelectorTarjeta() +
     '<label>Facturación de</label><select onchange="regSel.per=this.value;regRender()">' +
       lista.map(k => '<option value="' + k + '"' + (k === per ? ' selected' : '') + '>' + mesNombre(k) + (k === actual ? ' (en curso)' : '') + '</option>').join('') + '</select>' +
     '<p style="margin-top:8px;font-size:11px">Este período va desde el ' + dd[2] + '/' + dd[1] + '/' + dd[0] + (per === actual && regProxCorte(base) ? ' hasta el corte del ' + String(regProxCorte(base).d.getDate()).padStart(2, '0') + '/' + String(regProxCorte(base).d.getMonth() + 1).padStart(2, '0') + ' (faltan ' + regProxCorte(base).dias + (regProxCorte(base).dias === 1 ? ' día)' : ' días)') : '') + '. Al llegar el corte empieza uno nuevo.</p>' +
