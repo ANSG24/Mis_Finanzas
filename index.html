@@ -3736,7 +3736,7 @@ const pendRow = id => Array.from(document.querySelectorAll('.pend-item')).find(e
 
 // Avisa si una compra parece repetida (por ejemplo, la misma compra leída desde dos correos distintos)
 function pendRepetida(it, card) {
-  if(it.tipo === 'pago') return '';
+  if(it.tipo === 'pago' || it.tipo === 'ingreso' || it.tipo === 'salida') return '';
   const m = pendMonto(it.monto, card === 'intl'), ven = 36 * 3600000;
   const igual = (c, mo, t) => c === card && Math.abs(mo - m) < 0.5 && Math.abs(t - (it.t || 0)) < ven;
   const o = pendList.find(x => x.id !== it.id && x.tipo !== 'pago' && igual(pendAdivinar(x), pendMonto(x.monto, pendAdivinar(x) === 'intl'), x.t || 0));
@@ -3750,7 +3750,7 @@ function pendRender() {
   const b = $('pend-banner');
   b.classList.toggle('show', n > 0);
   const soloPagos = n > 0 && pendList.every(x => x.tipo === 'pago');
-  const soloCompras = pendList.every(x => x.tipo !== 'pago');
+  const soloCompras = pendList.every(x => x.tipo !== 'pago' && x.tipo !== 'ingreso' && x.tipo !== 'salida');
   $('pend-banner-txt').textContent = soloCompras
     ? (n === 1 ? '🛎 Tienes 1 compra nueva por revisar' : '🛎 Tienes ' + n + ' compras nuevas por revisar')
     : soloPagos
@@ -3762,6 +3762,21 @@ function pendRender() {
   // no re-dibujar si el usuario está escribiendo en la hoja
   if(box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   box.innerHTML = pendList.map(it => {
+    if(it.tipo === 'ingreso' || it.tipo === 'salida') {
+      const ent = it.tipo === 'ingreso', cta = cuentaPorTerm(it.cuenta);
+      const opts = '<option value="">Elige la cuenta…</option>' + cuentas.map(c => '<option value="' + c.id + '"' + (cta && c.id === cta.id ? ' selected' : '') + '>' + escHtml(c.banco) + ' ' + escHtml(c.cta4 || c.ult4 || '') + '</option>').join('');
+      return `<div class="pend-item" data-id="${escHtml(it.id)}">
+      <div class="pend-top"><span class="pend-name">${ent ? '📥 Transferencia recibida' : '📤 Transferencia enviada'}</span><span class="pend-when">${escHtml(pendCuando(it.t))}</span></div>
+      <div class="pend-raw" style="margin-bottom:8px"><b>${escHtml(it.comercio || '')}</b></div>
+      <div class="pend-row">
+        <input class="inst-modal-inp pend-monto" inputmode="numeric" oninput="pendFmtInput(this)" value="${escHtml(pendFmtMonto(pendMonto(it.monto, false), false))}" aria-label="Monto">
+        <select class="inst-modal-inp pend-cuenta" aria-label="Cuenta">${opts}</select>
+      </div>
+      ${cta ? '' : '<div class="pend-raw" style="color:#f5b301">⚠ No encontré una cuenta que termine en ' + escHtml(it.cuenta || '—') + '. Elígela, o créala en Débito con esa terminación y quedará automática.</div>'}
+      <div class="pend-raw">${ent ? 'Sube' : 'Baja'} el saldo de la cuenta. Llegó como: ${escHtml(it.monto)}</div>
+      <div class="pend-actions"><button class="pend-ok" onclick="pendTransf('${escHtml(it.id)}')">✓ Registrar</button><button class="pend-no" onclick="pendDescartar('${escHtml(it.id)}')" title="Descartar">✕</button></div>
+    </div>`;
+    }
     const card = pendAdivinar(it), usd = card === 'intl';
     const sel = c => c === card ? ' selected' : '';
     const pago = it.tipo === 'pago';
@@ -3782,6 +3797,7 @@ function pendRender() {
       </div>
       <div class="pend-raw">${pago ? '' : 'Nombre original: <b>' + escHtml(it.comercio || '—') + '</b> · '}Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
       ${pendRepetida(it, card) ? '<div class="pend-raw" style="color:#f5b301">⚠ Puede estar repetida: ' + escHtml(pendRepetida(it, card)) + '. Si es la misma compra, descártala.</div>' : ''}
+      ${pago && cuentaPorTerm(it.cuenta) ? '<div class="pend-raw">Se descontará también de tu cuenta <b>' + escHtml(cuentaPorTerm(it.cuenta).banco) + ' ' + escHtml(cuentaPorTerm(it.cuenta).tipoCta || '') + '</b>.</div>' : ''}
       ${pago ? '<div class="pend-raw">¿Qué fue este pago? <b>Abono</b>: baja el Gastado y nada más. <b>Pago de facturación</b>: paga el mes, avanza las cuotas y pasa al mes siguiente.</div>' : ''}
       <div class="pend-actions${pago ? ' pago' : ''}">
         ${pago ? `<button class="pend-ok" onclick="pendPago('${escHtml(it.id)}','abono')">Es un abono</button><button class="pend-fact" onclick="pendPago('${escHtml(it.id)}','fact')">Pago de facturación</button>`
@@ -3877,6 +3893,23 @@ function pendAprobar(id) {
   pendResolver([id]);
   pendRender();
 }
+// Transferencia que llegó por correo: se registra en la cuenta elegida (sube o baja su saldo)
+function pendTransf(id) {
+  const it = pendList.find(x => x.id === id), row = pendRow(id); if(!it || !row) return;
+  const inp = row.querySelector('.pend-monto'), sel = row.querySelector('.pend-cuenta');
+  const monto = pendMonto(inp.value, false), c = cuentas.find(x => x.id === sel.value);
+  const mal = el => { el.style.borderColor = 'var(--red)'; setTimeout(() => { el.style.borderColor = ''; }, 1200); };
+  if(!(monto > 0)) { mal(inp); return; }
+  if(!c) { mal(sel); return; }
+  pendMarcar(id);
+  debRegistrar(c, it.tipo === 'ingreso' ? 'ingreso' : 'compra', it.comercio || 'Transferencia', monto, it.t);
+  pendResolver([id]); pendRender(); save(); debRender();
+}
+// Si el pago de la tarjeta salió de una cuenta que tienes en la app, también se descuenta de ahí
+function pendDescontarCuenta(it, monto, texto) {
+  const c = cuentaPorTerm(it.cuenta); if(!c) return;
+  debRegistrar(c, 'compra', texto, monto, it.t); debRender();
+}
 // Pago que llegó por correo: se elige si es un abono o el pago de la facturación
 function pendPago(id, modo) {
   const d = pendLeer(id); if(!d) return;
@@ -3886,11 +3919,13 @@ function pendPago(id, modo) {
     const f = factDetalle(card).total;
     if(!confirm('Pago de facturación de la ' + nom + ' (' + mesNombre(getMes(card)) + ')\nPagas ' + clp(d.monto) + (Math.abs(d.monto - f) > 1 ? ' (la app calculaba ' + clp(Math.round(f)) + '; se toma como pagada toda la facturación)' : '') + '.\nSe avanzan las cuotas y la tarjeta pasa al mes siguiente. Si te equivocas, puedes deshacerlo.')) return;
     pendMarcar(id);
+    pendDescontarCuenta(d.it, d.monto, 'Pago tarjeta ' + nom);
     payCard = card;
     pagarFact(d.monto);
     regAgregar({ tipo: 'pago', card, monto: d.monto, comercio: 'Pago de facturación', t: d.it.t, src: 'correo' });
   } else {
     pendMarcar(id);
+    pendDescontarCuenta(d.it, d.monto, 'Pago tarjeta ' + ({ black: 'Black', tenpo: 'Tenpo', intl: 'Black INTL' }[card] || ''));
     pendRestar(card, d.monto);
     regAgregar({ tipo: 'abono', card, monto: d.monto, comercio: 'Abono a la tarjeta', t: d.it.t, src: 'correo' });
   }
@@ -5006,7 +5041,7 @@ function renderCartInfo(card) {
 const CAT_BASE = [
   { id: 'super',     n: 'Supermercado',        e: '🛒', re: /LIDER|JUMBO|UNIMARC|AHORRO ?MARKET|TOTTUS|SANTA ISABEL|ACUENTA|SUPERMERC|MINIMARKET/ },
   { id: 'bencina',   n: 'Bencina',             e: '⛽', re: /COPEC|SHELL|PETROBRAS|ENEX|BENCIN/ },
-  { id: 'transp',    n: 'Transporte',          e: '🚌', re: /PASAJEBUS|RECORRIDO|UBER ?(?!EATS)|CABIFY|DIDI|METRO|AUTOPISTA|COSTANERA|VESPUCIO|TRANSANTIAGO|\bBIP\b|TERMINAL|BUSES|TURBUS|PULLMAN/ },
+  { id: 'transp',    n: 'Transporte',          e: '🚌', re: /PASAJEBUS|RECORRIDO|UBER ?(?!EATS)|CABIFY|DIDI|METRO|AUTOPISTA|COSTANERA|VESPUCIO|TRANSANTIAGO|\bBIP\b|TERMINAL|BUSES|TURBUS|PULLMAN|PEAJE|PUENTE|P[ÓO]RTICO/ },
   { id: 'salud',     n: 'Salud',               e: '💊', re: /CRUZ VERDE|SALCOBRAND|AHUMADA|FARMA|CLINICA|CL[ÍI]NICA|MEDIC|LABORATORIO|DENTAL|[ÓO]PTICA/ },
   { id: 'comida',    n: 'Comida y salidas',    e: '🍔', re: /RESTAUR|PIZZA|SUSHI|CAFE|STARBUCKS|MCDONALD|BURGER|RAPPI|UBER ?EATS|PEDIDOSYA|HELADER|PANADER|FUENTE|LA PILETA|COCINA|BAR /},
   { id: 'hogar',     n: 'Hogar',               e: '🏠', re: /HOMECENTER|SODIMAC|EASY|IKEA|CONSTRUMART|MUEBLE|FERRETER|MISION/ },
@@ -5484,6 +5519,15 @@ function debMovGuardar(id, tipo) {
   c.saldo = (c.saldo || 0) + (t === 'compra' ? -monto : monto);
   sheetCerrar(); save(); debRender();
 }
+// cuenta que termina en esos 4 dígitos (los de la cuenta si los puso, si no los de la tarjeta)
+function cuentaPorTerm(t) { t = String(t || ''); return t ? cuentas.find(c => (c.cta4 || c.ult4) === t) : null; }
+// registra un movimiento hecho por un aviso (transferencia, pago de tarjeta) y ajusta el saldo
+let debSeq = 0;
+function debRegistrar(c, tipo, comercio, monto, t) {
+  const fh = regFecha(t || Date.now());
+  c.movs = (c.movs || []).concat({ id: 'd' + Date.now() + (++debSeq), f: fh.f, h: fh.h, tipo: tipo, comercio: comercio, monto: monto, auto: 1 }).slice(-1500);
+  c.saldo = (c.saldo || 0) + (tipo === 'compra' ? -monto : monto);
+}
 function debQuitar(cid, mid) {
   const c = cuentas.find(x => x.id === cid); if(!c) return;
   const m = (c.movs || []).find(x => x.id === mid); if(!m) return;
@@ -5495,7 +5539,7 @@ let debEd = null, debDraft = null;
 function debForm(id) {
   const c = id ? (cuentas.find(x => x.id === id) || tcExtra.find(x => x.id === id)) : null;
   debEd = id || null;
-  debDraft = c ? Object.assign({}, c) : { tipo: 'deb', color: '#2f86ff', estilo: 'degradado', banco: '', tipoCta: 'Cuenta corriente', ult4: '', saldo: 0, cupo: 0, corte: 0, venc: 0 };
+  debDraft = c ? Object.assign({}, c) : { tipo: 'deb', color: '#2f86ff', estilo: 'degradado', banco: '', tipoCta: 'Cuenta corriente', ult4: '', cta4: '', saldo: 0, cupo: 0, corte: 0, venc: 0 };
   if(!debDraft.tipo) debDraft.tipo = 'deb';
   const d = debDraft, cred = d.tipo === 'cred';
   sheetAbrir('<h3>' + (c ? '✎ Editar tarjeta' : '＋ Agregar tarjeta') + '</h3>' +
@@ -5504,6 +5548,7 @@ function debForm(id) {
     '<label>Banco</label><input id="df-banco" list="df-bancos" maxlength="30" autocomplete="off" value="' + escHtml(d.banco) + '" placeholder="ej: Banco de Chile" oninput="debFormLeer()"><datalist id="df-bancos">' + DEB_BANCOS.map(b => '<option value="' + b + '">').join('') + '</datalist>' +
     '<div id="df-bloque-deb"><label>Tipo de cuenta</label><select id="df-cta" onchange="debFormLeer()">' + DEB_TIPOS.map(t => '<option' + (t === d.tipoCta ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
     '<label>Últimos 4 dígitos</label><input id="df-ult" inputmode="numeric" maxlength="4" autocomplete="off" value="' + escHtml(d.ult4) + '" placeholder="0000" oninput="this.value=this.value.replace(/\\D/g,\'\');debFormLeer()">' +
+    '<div id="df-bloque-cta"><label>Terminación de la cuenta (opcional)</label><input id="df-cta4" inputmode="numeric" maxlength="4" autocomplete="off" value="' + escHtml(d.cta4 || '') + '" placeholder="ej: 0303" oninput="this.value=this.value.replace(/\\D/g,\'\');debFormLeer()"><div style="font-size:11px;color:var(--muted);margin-top:4px">Los últimos 4 dígitos del número de cuenta. Sirve para que los correos de transferencias y pagos se asignen solos a esta cuenta.</div></div>' +
     '<label>Color</label><div id="df-cols" style="display:grid;grid-template-columns:repeat(8,1fr);gap:9px;margin:4px 0 8px"></div>' +
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><span style="font-size:12px;color:var(--muted)">Otro color</span><input type="color" id="df-color" value="' + d.color + '" oninput="debDraft.color=this.value;debFormLeer()" style="width:48px;height:30px;padding:0;border:0;background:none"></div>' +
     '<label>Estilo</label><select id="df-estilo" onchange="debFormLeer()"><option value="liso"' + (d.estilo === 'liso' ? ' selected' : '') + '>Liso</option><option value="degradado"' + (d.estilo === 'degradado' ? ' selected' : '') + '>Degradado</option><option value="ondas"' + (d.estilo === 'ondas' ? ' selected' : '') + '>Con ondas</option><option value="imagen"' + (d.estilo === 'imagen' ? ' selected' : '') + '>Imagen de fondo</option></select>' +
@@ -5519,7 +5564,7 @@ function debForm(id) {
 function debFormTipo() {
   debDraft.tipo = $('df-tipo').value;
   const cr = debDraft.tipo === 'cred';
-  $('df-bloque-deb').style.display = cr ? 'none' : ''; $('df-bloque-sal').style.display = cr ? 'none' : ''; $('df-bloque-cred').style.display = cr ? '' : 'none';
+  $('df-bloque-deb').style.display = cr ? 'none' : ''; $('df-bloque-cta').style.display = cr ? 'none' : ''; $('df-bloque-sal').style.display = cr ? 'none' : ''; $('df-bloque-cred').style.display = cr ? '' : 'none';
   debFormLeer();
 }
 function debFormLeer() {
@@ -5528,7 +5573,7 @@ function debFormLeer() {
   // Santander + cuenta corriente: aplica solo el diseño de plumas (una vez por tarjeta nueva; luego puedes cambiarlo)
   if(!debEd && !d.santAuto && $('df-tipo').value === 'deb' && /santander/i.test(d.banco) && /corriente/i.test(d.tipoCta)) {
     d.santAuto = true; d.img = DEB_IMG_PLUMAS; d.color = '#e30613'; $('df-estilo').value = 'imagen'; $('df-color').value = d.color;
-  } d.ult4 = $('df-ult').value; d.estilo = $('df-estilo').value; $('df-bloque-img').style.display = d.estilo === 'imagen' ? '' : 'none';
+  } d.ult4 = $('df-ult').value; d.cta4 = $('df-cta4').value; d.estilo = $('df-estilo').value; $('df-bloque-img').style.display = d.estilo === 'imagen' ? '' : 'none';
   d.saldo = parse($('df-saldo').value) * (/^\s*-/.test($('df-saldo').value) ? -1 : 1);
   d.cupo = parse($('df-cupo').value); d.corte = parseInt($('df-corte').value, 10) || 0; d.venc = parseInt($('df-venc').value, 10) || 0;
   $('df-prev').innerHTML = d.tipo === 'cred' ? crVisual(d, false) : debVisual(d, false);
@@ -5560,8 +5605,8 @@ function debFormGuardar() {
     else tcExtra.push({ id: 'k' + Date.now().toString(36), tipo: 'cred', banco: d.banco, ult4: d.ult4, color: d.color, estilo: d.estilo, img: d.img || '', cupo: d.cupo, corte: d.corte, venc: d.venc, gastado: 0, reservado: 0, movs: [] });
     vistaDeb = false;
   } else {
-    if(debEd) { const c = cuentas.find(x => x.id === debEd); if(c) Object.assign(c, { banco: d.banco, tipoCta: d.tipoCta, ult4: d.ult4, color: d.color, estilo: d.estilo, img: d.img || '', saldo: d.saldo }); }
-    else cuentas.push({ id: 'c' + Date.now().toString(36), banco: d.banco, tipoCta: d.tipoCta, ult4: d.ult4, color: d.color, estilo: d.estilo, img: d.img || '', saldo: d.saldo, movs: [] });
+    if(debEd) { const c = cuentas.find(x => x.id === debEd); if(c) Object.assign(c, { banco: d.banco, tipoCta: d.tipoCta, ult4: d.ult4, cta4: d.cta4 || '', color: d.color, estilo: d.estilo, img: d.img || '', saldo: d.saldo }); }
+    else cuentas.push({ id: 'c' + Date.now().toString(36), banco: d.banco, tipoCta: d.tipoCta, ult4: d.ult4, cta4: d.cta4 || '', color: d.color, estilo: d.estilo, img: d.img || '', saldo: d.saldo, movs: [] });
     debitoOn = true; vistaDeb = true;
   }
   sheetCerrar(); save(); debRender(); crTotales();
