@@ -3763,7 +3763,8 @@ function pendRender() {
   if(box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   box.innerHTML = pendList.map(it => {
     if(it.tipo === 'ingreso' || it.tipo === 'salida') {
-      const ent = it.tipo === 'ingreso', cta = cuentaPorTerm(it.cuenta);
+      const ent = it.tipo === 'ingreso', cta = cuentaPorTerm(it.cuenta) || (it.tarjeta ? cuentas.find(c => String(c.banco || '').toLowerCase().indexOf(String(it.tarjeta).toLowerCase()) >= 0) : null);
+      const rep = pendList.find(x => x.id !== it.id && x.tipo === it.tipo && pendMonto(x.monto, false) === pendMonto(it.monto, false) && Math.abs((x.t || 0) - (it.t || 0)) < 36 * 3600000);
       const opts = '<option value="">Elige la cuenta…</option>' + cuentas.map(c => '<option value="' + c.id + '"' + (cta && c.id === cta.id ? ' selected' : '') + '>' + escHtml(c.banco) + ' ' + escHtml(c.cta4 || c.ult4 || '') + '</option>').join('');
       return `<div class="pend-item" data-id="${escHtml(it.id)}">
       <div class="pend-top"><span class="pend-name">${ent ? '📥 Transferencia recibida' : '📤 Transferencia enviada'}</span><span class="pend-when">${escHtml(pendCuando(it.t))}</span></div>
@@ -3772,7 +3773,8 @@ function pendRender() {
         <input class="inst-modal-inp pend-monto" inputmode="numeric" oninput="pendFmtInput(this)" value="${escHtml(pendFmtMonto(pendMonto(it.monto, false), false))}" aria-label="Monto">
         <select class="inst-modal-inp pend-cuenta" aria-label="Cuenta">${opts}</select>
       </div>
-      ${cta ? '' : '<div class="pend-raw" style="color:#f5b301">⚠ No encontré una cuenta que termine en ' + escHtml(it.cuenta || '—') + '. Elígela, o créala en Débito con esa terminación y quedará automática.</div>'}
+      ${cta ? '' : '<div class="pend-raw" style="color:#f5b301">⚠ No encontré la cuenta' + (it.cuenta ? ' que termina en ' + escHtml(it.cuenta) : '') + '. Elígela, o créala en Débito con esa terminación y quedará automática.</div>'}
+      ${rep ? '<div class="pend-raw" style="color:#f5b301">⚠ Hay otro aviso igual (' + escHtml(rep.comercio || '') + '). Si es la misma transferencia vista desde otro banco, registra solo uno.</div>' : ''}
       <div class="pend-raw">${ent ? 'Sube' : 'Baja'} el saldo de la cuenta. Llegó como: ${escHtml(it.monto)}</div>
       <div class="pend-actions"><button class="pend-ok" onclick="pendTransf('${escHtml(it.id)}')">✓ Registrar</button><button class="pend-no" onclick="pendDescartar('${escHtml(it.id)}')" title="Descartar">✕</button></div>
     </div>`;
