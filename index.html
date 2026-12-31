@@ -3800,6 +3800,7 @@ function pendRender() {
       <div class="pend-raw">${pago ? '' : 'Nombre original: <b>' + escHtml(it.comercio || '—') + '</b> · '}Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
       ${pendRepetida(it, card) ? '<div class="pend-raw" style="color:#f5b301">⚠ Puede estar repetida: ' + escHtml(pendRepetida(it, card)) + '. Si es la misma compra, descártala.</div>' : ''}
       ${pago && cuentaPorTerm(it.cuenta) ? '<div class="pend-raw">Se descontará también de tu cuenta <b>' + escHtml(cuentaPorTerm(it.cuenta).banco) + ' ' + escHtml(cuentaPorTerm(it.cuenta).tipoCta || '') + '</b>.</div>' : ''}
+      ${pago && card === 'tenpo' && !cuentaPorTerm(it.cuenta) && cuentaPrepago() ? '<label class="pend-raw" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pend-prepago" checked> Descontar de ' + escHtml(cuentaPrepago().banco) + ' (saldo ' + clp(cuentaPrepago().saldo || 0) + ')</label>' : ''}
       ${pago ? '<div class="pend-raw">¿Qué fue este pago? <b>Abono</b>: baja el Gastado y nada más. <b>Pago de facturación</b>: paga el mes, avanza las cuotas y pasa al mes siguiente.</div>' : ''}
       <div class="pend-actions${pago ? ' pago' : ''}">
         ${pago ? `<button class="pend-ok" onclick="pendPago('${escHtml(it.id)}','abono')">Es un abono</button><button class="pend-fact" onclick="pendPago('${escHtml(it.id)}','fact')">Pago de facturación</button>`
@@ -3908,8 +3909,14 @@ function pendTransf(id) {
   pendResolver([id]); pendRender(); save(); debRender();
 }
 // Si el pago de la tarjeta salió de una cuenta que tienes en la app, también se descuenta de ahí
-function pendDescontarCuenta(it, monto, texto) {
-  const c = cuentaPorTerm(it.cuenta); if(!c) return;
+function cuentaPrepago() { return cuentas.find(c => /tenpo/i.test(c.banco || '')) || null; }
+function pendDescontarCuenta(it, monto, texto, card, id) {
+  let c = cuentaPorTerm(it.cuenta);
+  if(!c && card === 'tenpo') {   // pago de la Tenpo de crédito: sale del saldo de la prepago si la casilla está marcada
+    const row = id ? pendRow(id) : null, chk = row && row.querySelector('.pend-prepago');
+    if(chk && chk.checked) c = cuentaPrepago();
+  }
+  if(!c) return;
   debRegistrar(c, 'compra', texto, monto, it.t); debRender();
 }
 // Pago que llegó por correo: se elige si es un abono o el pago de la facturación
@@ -3921,13 +3928,13 @@ function pendPago(id, modo) {
     const f = factDetalle(card).total;
     if(!confirm('Pago de facturación de la ' + nom + ' (' + mesNombre(getMes(card)) + ')\nPagas ' + clp(d.monto) + (Math.abs(d.monto - f) > 1 ? ' (la app calculaba ' + clp(Math.round(f)) + '; se toma como pagada toda la facturación)' : '') + '.\nSe avanzan las cuotas y la tarjeta pasa al mes siguiente. Si te equivocas, puedes deshacerlo.')) return;
     pendMarcar(id);
-    pendDescontarCuenta(d.it, d.monto, 'Pago tarjeta ' + nom);
+    pendDescontarCuenta(d.it, d.monto, 'Pago tarjeta ' + nom, card, id);
     payCard = card;
     pagarFact(d.monto);
     regAgregar({ tipo: 'pago', card, monto: d.monto, comercio: 'Pago de facturación', t: d.it.t, src: 'correo' });
   } else {
     pendMarcar(id);
-    pendDescontarCuenta(d.it, d.monto, 'Pago tarjeta ' + ({ black: 'Black', tenpo: 'Tenpo', intl: 'Black INTL' }[card] || ''));
+    pendDescontarCuenta(d.it, d.monto, 'Pago tarjeta ' + ({ black: 'Black', tenpo: 'Tenpo', intl: 'Black INTL' }[card] || ''), card, id);
     pendRestar(card, d.monto);
     regAgregar({ tipo: 'abono', card, monto: d.monto, comercio: 'Abono a la tarjeta', t: d.it.t, src: 'correo' });
   }
