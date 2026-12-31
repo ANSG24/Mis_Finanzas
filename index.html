@@ -3763,7 +3763,8 @@ function pendRender() {
   if(box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
   box.innerHTML = pendList.map(it => {
     if(it.tipo === 'ingreso' || it.tipo === 'salida') {
-      const ent = it.tipo === 'ingreso', cta = cuentaPorTerm(it.cuenta) || (it.tarjeta ? cuentas.find(c => String(c.banco || '').toLowerCase().indexOf(String(it.tarjeta).toLowerCase()) >= 0) : null);
+      const ent = it.tipo === 'ingreso', cs = cuentasPorTerm(it.cuenta);
+      const cta = cuentaPorTerm(it.cuenta, it.banco) || (!it.cuenta && it.tarjeta ? cuentas.find(c => String(c.banco || '').toLowerCase().indexOf(String(it.tarjeta).toLowerCase()) >= 0) : null);
       const rep = pendList.find(x => x.id !== it.id && x.tipo === it.tipo && pendMonto(x.monto, false) === pendMonto(it.monto, false) && Math.abs((x.t || 0) - (it.t || 0)) < 36 * 3600000);
       const opts = '<option value="">Elige la cuenta…</option>' + cuentas.map(c => '<option value="' + c.id + '"' + (cta && c.id === cta.id ? ' selected' : '') + '>' + escHtml(c.banco) + ' ' + escHtml(c.cta4 || c.ult4 || '') + '</option>').join('');
       return `<div class="pend-item" data-id="${escHtml(it.id)}">
@@ -3773,7 +3774,7 @@ function pendRender() {
         <input class="inst-modal-inp pend-monto" inputmode="numeric" oninput="pendFmtInput(this)" value="${escHtml(pendFmtMonto(pendMonto(it.monto, false), false))}" aria-label="Monto">
         <select class="inst-modal-inp pend-cuenta" aria-label="Cuenta">${opts}</select>
       </div>
-      ${cta ? '' : '<div class="pend-raw" style="color:#f5b301">⚠ No encontré la cuenta' + (it.cuenta ? ' que termina en ' + escHtml(it.cuenta) : '') + '. Elígela, o créala en Débito con esa terminación y quedará automática.</div>'}
+      ${cta ? '' : (cs.length > 1 ? '<div class="pend-raw" style="color:#f5b301">⚠ Hay ' + cs.length + ' cuentas que terminan en ' + escHtml(it.cuenta) + (it.banco ? ' y no pude decidir con el banco "' + escHtml(it.banco) + '"' : '') + '. Elige la correcta.</div>' : '<div class="pend-raw" style="color:#f5b301">⚠ No encontré la cuenta' + (it.cuenta ? ' que termina en ' + escHtml(it.cuenta) : '') + '. Elígela, o créala en Débito con esa terminación y quedará automática.</div>')}
       ${rep ? '<div class="pend-raw" style="color:#f5b301">⚠ Hay otro aviso igual (' + escHtml(rep.comercio || '') + '). Si es la misma transferencia vista desde otro banco, registra solo uno.</div>' : ''}
       <div class="pend-raw">${ent ? 'Sube' : 'Baja'} el saldo de la cuenta. Llegó como: ${escHtml(it.monto)}</div>
       <div class="pend-actions"><button class="pend-ok" onclick="pendTransf('${escHtml(it.id)}')">✓ Registrar</button><button class="pend-no" onclick="pendDescartar('${escHtml(it.id)}')" title="Descartar">✕</button></div>
@@ -3799,8 +3800,8 @@ function pendRender() {
       </div>
       <div class="pend-raw">${pago ? '' : 'Nombre original: <b>' + escHtml(it.comercio || '—') + '</b> · '}Llegó como: ${escHtml(it.monto)}${it.tarjeta ? ' · ' + escHtml(it.tarjeta) : ''}${extra}</div>
       ${pendRepetida(it, card) ? '<div class="pend-raw" style="color:#f5b301">⚠ Puede estar repetida: ' + escHtml(pendRepetida(it, card)) + '. Si es la misma compra, descártala.</div>' : ''}
-      ${pago && cuentaPorTerm(it.cuenta) ? '<div class="pend-raw">Se descontará también de tu cuenta <b>' + escHtml(cuentaPorTerm(it.cuenta).banco) + ' ' + escHtml(cuentaPorTerm(it.cuenta).tipoCta || '') + '</b>.</div>' : ''}
-      ${pago && card === 'tenpo' && !cuentaPorTerm(it.cuenta) && cuentaPrepago() ? '<label class="pend-raw" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pend-prepago" checked> Descontar de ' + escHtml(cuentaPrepago().banco) + ' (saldo ' + clp(cuentaPrepago().saldo || 0) + ')</label>' : ''}
+      ${pago && cuentaPorTerm(it.cuenta, it.banco) ? '<div class="pend-raw">Se descontará también de tu cuenta <b>' + escHtml(cuentaPorTerm(it.cuenta, it.banco).banco) + ' ' + escHtml(cuentaPorTerm(it.cuenta, it.banco).tipoCta || '') + '</b>.</div>' : ''}
+      ${pago && card === 'tenpo' && !cuentaPorTerm(it.cuenta, it.banco) && cuentaPrepago() ? '<label class="pend-raw" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" class="pend-prepago" checked> Descontar de ' + escHtml(cuentaPrepago().banco) + ' (saldo ' + clp(cuentaPrepago().saldo || 0) + ')</label>' : ''}
       ${pago ? '<div class="pend-raw">¿Qué fue este pago? <b>Abono</b>: baja el Gastado y nada más. <b>Pago de facturación</b>: paga el mes, avanza las cuotas y pasa al mes siguiente.</div>' : ''}
       <div class="pend-actions${pago ? ' pago' : ''}">
         ${pago ? `<button class="pend-ok" onclick="pendPago('${escHtml(it.id)}','abono')">Es un abono</button><button class="pend-fact" onclick="pendPago('${escHtml(it.id)}','fact')">Pago de facturación</button>`
@@ -3911,7 +3912,7 @@ function pendTransf(id) {
 // Si el pago de la tarjeta salió de una cuenta que tienes en la app, también se descuenta de ahí
 function cuentaPrepago() { return cuentas.find(c => /tenpo/i.test(c.banco || '')) || null; }
 function pendDescontarCuenta(it, monto, texto, card, id) {
-  let c = cuentaPorTerm(it.cuenta);
+  let c = cuentaPorTerm(it.cuenta, it.banco);
   if(!c && card === 'tenpo') {   // pago de la Tenpo de crédito: sale del saldo de la prepago si la casilla está marcada
     const row = id ? pendRow(id) : null, chk = row && row.querySelector('.pend-prepago');
     if(chk && chk.checked) c = cuentaPrepago();
@@ -5529,7 +5530,24 @@ function debMovGuardar(id, tipo) {
   sheetCerrar(); save(); debRender();
 }
 // cuenta que termina en esos 4 dígitos (los de la cuenta si los puso, si no los de la tarjeta)
-function cuentaPorTerm(t) { t = String(t || ''); return t ? cuentas.find(c => (c.cta4 || c.ult4) === t) : null; }
+function cuentasPorTerm(t) { t = String(t || ''); return t ? cuentas.filter(c => c.cta4 === t || c.ult4 === t) : []; }   // cuenta o tarjeta que termina así
+function bancoPalabras(x) {
+  return String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/banco/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+    .filter(w => w && ['de', 'del', 'la', 'cuenta', 'corriente', 'vista', 'rut', 'prepago'].indexOf(w) < 0);
+}
+function bancoCoincide(c, banco) {
+  const a = bancoPalabras(c.banco), b = bancoPalabras(banco);
+  if(!b.length) return false;
+  if(a.indexOf('mach') >= 0) a.push('bci');   // Mach es del BCI
+  return a.some(w => b.indexOf(w) >= 0);
+}
+// Si varias cuentas terminan igual, el banco del correo decide; si no se puede decidir, no se elige ninguna
+function cuentaPorTerm(t, banco) {
+  const l = cuentasPorTerm(t); if(!l.length) return null;
+  if(l.length === 1) return l[0];
+  const m = banco ? l.filter(c => bancoCoincide(c, banco)) : [];
+  return m.length === 1 ? m[0] : null;
+}
 // registra un movimiento hecho por un aviso (transferencia, pago de tarjeta) y ajusta el saldo
 let debSeq = 0;
 function debRegistrar(c, tipo, comercio, monto, t) {
